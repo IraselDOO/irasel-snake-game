@@ -1,4 +1,4 @@
-const VERSION = "v2.18.3 DESIGN OVERHAUL";
+const VERSION = "v2.19.0 NEON REACTOR";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -9,16 +9,9 @@ const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
 const ambientCanvas = document.getElementById('ambientCanvas');
 const ambientCtx = ambientCanvas.getContext('2d');
-const startBtn = document.getElementById('startBtn');
-const startScreen = document.getElementById('startScreen');
-
-// Off-screen board buffer
 const boardCanvas = document.createElement('canvas');
 const boardCtx = boardCanvas.getContext('2d');
-// Note: boardCanvas dimensions are set in updateGridDimensions()
 
-// Stats UI
-// Stats UI Cache
 const elements = {
     score: document.getElementById('score'),
     mScore: document.getElementById('m-score'),
@@ -47,17 +40,30 @@ const elements = {
     statsSummary: document.getElementById('statsSummary'),
     leaderboardContainer: document.getElementById('leaderboardContainer'),
     leaderboardBody: document.getElementById('leaderboardBody'),
-    startPrompt: document.getElementById('startPrompt'),
+    mobileBar: document.querySelector('.mobile-stats-bar'),
+    intro: document.getElementById('intro'),
+    menu: document.getElementById('menu'),
+    playLabel: document.getElementById('playLabel'),
+    resultTitle: document.getElementById('resultTitle'),
+    rank: document.getElementById('rank'),
+    homeBest: document.getElementById('homeBest'),
+    homeAverage: document.getElementById('homeAverage'),
+    recordsBtn: document.getElementById('recordsBtn'),
+    backBtn: document.getElementById('backBtn'),
+    emptyRecords: document.getElementById('emptyRecords'),
+    pauseScreen: document.getElementById('pauseScreen'),
+    pauseMenu: document.getElementById('pauseMenu'),
+    countdown: document.getElementById('countdown'),
+    resumeBtn: document.getElementById('resumeBtn'),
+    updateBtn: document.getElementById('updateBtn'),
     resetBestBtn: document.getElementById('resetBestBtn'),
     resetStatsBtnOverlay: document.getElementById('resetStatsBtnOverlay'),
     pauseBtnMobile: document.getElementById('pauseBtnMobile')
 };
 
-// Constants
-// Constants
-// Constants - Dynamic
+// Board dimensions
 let GRID_W, GRID_H, TILE_SIZE, DEPTH;
-const COLOR_BOARD_BG = '#050510';
+const COLOR_BOARD_BG = '#020c14';
 const COLOR_SCAR_MARK = 'rgba(0, 255, 204, 0.5)';
 const COLOR_BORDER = '#00ffcc';
 
@@ -69,10 +75,13 @@ let goldenFood = null;
 let direction = { x: 0, y: -1 };
 let inputQueue = [];
 let score = 0;
-let highScore = localStorage.getItem('snakeHighScore') || 0;
+let highScore = Number(localStorage.getItem('snakeHighScore')) || 0;
 const STORAGE_KEY_HISTORY = 'snakeScoreHistory';
 let scoreHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || '[]');
-let startTime = 0;
+let scoreTotal = scoreHistory.reduce((total, entry) => total + Number(entry.score), 0);
+let resumeTimer = null;
+let resultTimer = null;
+let scoreFrame = null;
 let sessionElapsedMs = 0;
 let lastMinuteReached = 0;
 let minuteBanner = null;
@@ -80,7 +89,6 @@ let foodsEaten = 0;
 let isPaused = false;
 let logicAccumulator = 0;
 let lastRenderTime = 0;
-let lastLogicTick = 0;
 let gameSpeed = 110;
 
 let gridState = [];
@@ -97,14 +105,13 @@ let borderFlashHue = 0;
 
 let moveProgress = 0;
 let prevSnake = [];
-let glitchTimer = 0;
-let lastFoodTime = 0; // Track when food was spawned
+let lastFoodTime = 0; // Active play time, excluding pause and countdown
 let isDarknessActive = false;
 let darknessTimer = 0;
 let goldenFoodTimer = 0; // Lifespan of golden apple
 let currentGoldenChance = 0.05; // Base 5%
 const isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
-let controlScheme = isTouchDevice ? 'split' : 'keyboard';
+let controlScheme = isTouchDevice && window.innerWidth <= 950 ? 'split' : 'keyboard';
 
 class AudioSystem {
     constructor() {
@@ -143,17 +150,19 @@ function init() {
     try {
         window.addEventListener('resize', () => {
             resizeAmbient();
-            updateGridDimensions(); // Adaptive resize
-            renderBoardBuffer(); // Redraw grid on resize
+            updateGridDimensions();
+            if (window.innerWidth <= 950 && controlScheme === 'keyboard') setControls('split');
+            fitMobileBar();
+            if (matchMedia('(max-width: 950px) and (orientation: landscape)').matches) pauseGame();
         });
         resizeAmbient();
         updateGridDimensions();
-        initGridState();
         updateStatsUI(0);
-        renderBoardBuffer();
         initAmbientParticles();
         initMobileControls();
-        renderLeaderboardTable();
+        elements.version.forEach(v => v.textContent = VERSION);
+        document.fonts.ready.then(fitMobileBar);
+        showHome();
         console.log("System Ready - " + VERSION);
         requestAnimationFrame(renderLoop);
     } catch (e) {
@@ -164,8 +173,8 @@ function init() {
 
 function updateGridDimensions() {
     const isMobile = window.innerWidth <= 950;
-    const prevW = GRID_W;
-    const prevH = GRID_H;
+    // Preserve the current board if the window crosses the layout breakpoint mid-game.
+    if (gameState === STATE_PLAYING || GRID_W === (isMobile ? 18 : 24)) return;
 
     if (isMobile) {
         GRID_W = 18;
@@ -186,39 +195,6 @@ function updateGridDimensions() {
     // Update buffer canvas and display height
     boardCanvas.width = canvas.width;
     boardCanvas.height = canvas.height;
-
-    // Ensure gridState/scarState arrays cover new dimensions on resize
-    if (gridState.length > 0 && (prevW !== GRID_W || prevH !== GRID_H)) {
-        for (let x = 0; x < GRID_W; x++) {
-            if (!gridState[x]) gridState[x] = [];
-            if (!scarState[x]) scarState[x] = [];
-            for (let y = 0; y < GRID_H; y++) {
-                if (gridState[x][y] === undefined) gridState[x][y] = 0;
-                if (scarState[x][y] === undefined) scarState[x][y] = false;
-            }
-        }
-        if (food && (food.x >= GRID_W || food.y >= GRID_H)) {
-            food.x = Math.min(food.x, GRID_W - 1);
-            food.y = Math.min(food.y, GRID_H - 1);
-        }
-        if (goldenFood && (goldenFood.x >= GRID_W || goldenFood.y >= GRID_H)) {
-            goldenFood.x = Math.min(goldenFood.x, GRID_W - 1);
-            goldenFood.y = Math.min(goldenFood.y, GRID_H - 1);
-        }
-    }
-
-    // Sync version text
-    if (elements.version) {
-        elements.version.forEach(v => v.textContent = VERSION);
-    }
-
-    // Force control scheme on mobile
-    if (isMobile && (controlScheme === 'keyboard' || !controlScheme)) {
-        controlScheme = 'split';
-        if (elements.schemeSelect) elements.schemeSelect.value = 'split';
-        if (elements.schemeSelectMobile) elements.schemeSelectMobile.value = 'split';
-        if (elements.splitZone) elements.splitZone.classList.remove('hidden');
-    }
 }
 
 function resizeAmbient() {
@@ -253,35 +229,37 @@ function initGridState() {
 function startGame() {
     if (gameState === STATE_PLAYING) return;
     try {
-        // RESET EVERYTHING
+        clearTimeout(resultTimer);
+        cancelAnimationFrame(scoreFrame);
+        updateGridDimensions();
+        elements.resetBestBtn.disabled = true;
+        elements.pauseBtnMobile.disabled = false;
         snake = [{ x: 10, y: 10 }, { x: 10, y: 11 }, { x: 10, y: 12 }];
         dyingSnake = [];
         direction = { x: 0, y: -1 };
         inputQueue = [];
         particles = [];
         floatingTexts = [];
-        glitchTimer = 0;
         shakeIntensity = 0;
         isDarknessActive = false;
         darknessTimer = 0;
         currentGoldenChance = 0.05;
         prevSnake = snake.map(s => ({ ...s }));
 
-        score = 0; foodsEaten = 0; startTime = performance.now(); sessionElapsedMs = 0; lastMinuteReached = 0; minuteBanner = null; gameSpeed = 110;
+        score = 0; foodsEaten = 0; sessionElapsedMs = 0; lastMinuteReached = 0; minuteBanner = null; gameSpeed = 110;
         goldenFood = null;
         snakeHue = 160; foodHue = (snakeHue + 180) % 360;
         borderFlashTimer = 0;
         initGridState();
         renderBoardBuffer();
 
-        if (elements.startScreen) elements.startScreen.classList.add('hidden');
+        elements.startScreen.classList.add('hidden');
         gameState = STATE_PLAYING;
         isPaused = false;
-        if (elements.pauseBtnMobile) elements.pauseBtnMobile.textContent = '⏸';
-        spawnFood(); updateStatsUI(0); updateTimerUI();
-        lastFoodTime = performance.now(); // Consistent high-res timer
+        spawnFood();
+        updateStatsUI(0);
+        lastFoodTime = 0;
         lastRenderTime = performance.now();
-        lastLogicTick = lastRenderTime;
         logicAccumulator = 0;
         moveProgress = 0;
     } catch (e) {
@@ -312,12 +290,11 @@ function gameLoop() {
     gridState[head.x][head.y]++;
     prevSnake = snake.map(s => ({ ...s }));
     moveProgress = 0;
-    lastLogicTick = performance.now();
     snake.unshift(head);
 
     if (head.x === food.x && head.y === food.y) {
         // Calculate base reward with time decay: 10 - seconds since spawn, min 1.
-        const secondsElapsed = Math.floor((performance.now() - lastFoodTime) / 1000);
+        const secondsElapsed = Math.floor((sessionElapsedMs - lastFoodTime) / 1000);
         let reward = Math.max(1, 10 - secondsElapsed);
         const wasDarkness = isDarknessActive;
 
@@ -326,7 +303,10 @@ function gameLoop() {
             reward += snake.length;
         }
 
-        score += reward; foodsEaten++; spawnFood(); updateStatsUI(score);
+        score += reward;
+        foodsEaten++;
+        if (!spawnFood()) { gameOver(); return; }
+        updateStatsUI(score);
 
         if (wasDarkness) {
             isDarknessActive = false;
@@ -338,9 +318,9 @@ function gameLoop() {
         borderFlashTimer = 1.0; borderFlashHue = foodHue;
         shakeIntensity = 12;
 
-        const eatDuration = (performance.now() - lastFoodTime) / 1000;
+        const eatDuration = (sessionElapsedMs - lastFoodTime) / 1000;
         audio.playEat(eatDuration);
-        lastFoodTime = performance.now();
+        lastFoodTime = sessionElapsedMs;
 
         spawnParticles(head.x, head.y, foodHue);
         spawnFloatingText(head.x, head.y, `+${reward}`, wasDarkness ? "#00ffcc" : "#fff");
@@ -382,12 +362,11 @@ function drawAmbientDust(dt) {
 
 function renderLoop(currentTime) {
     requestAnimationFrame(renderLoop);
-    const dt = Math.min(100, currentTime - lastRenderTime);
+    const dt = Math.max(0, Math.min(100, currentTime - lastRenderTime));
     lastRenderTime = currentTime;
-
-
+    if (isPaused) return;
     drawAmbientDust(dt);
-    if (isPaused) { drawPauseOverlay(); return; }
+    if (!elements.startScreen.classList.contains('hidden')) return;
 
     if (gameState === STATE_PLAYING) {
         sessionElapsedMs += dt;
@@ -428,17 +407,7 @@ function renderLoop(currentTime) {
     ctx.save();
     ctx.translate(dx, dy);
 
-    if (glitchTimer > 0) {
-        // Removed heavy SVG filter for performance
-        // ctx.filter = `url(#chromatic) hue-rotate(${Math.random() * 360}deg)`;
-
-        // Simple shake instead
-        dx += (Math.random() - 0.5) * 10;
-        dy += (Math.random() - 0.5) * 10;
-        glitchTimer -= dt;
-    }
-
-    if (isDarknessActive) {
+    if (isDarknessActive && gameState === STATE_PLAYING) {
         // DRAW IN DARKNESS
         ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -602,20 +571,40 @@ function drawSnake(currentTime, dt) {
 function drawCrystal3D(gx, gy, colors, pulse) {
     const cx = gx * TILE_SIZE + TILE_SIZE / 2;
     const cy = gy * TILE_SIZE + TILE_SIZE / 2;
-    const time = Date.now() * 0.002;
-    const sz = (TILE_SIZE / 2.5) * pulse;
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(time);
-    ctx.fillStyle = colors.top; ctx.shadowColor = colors.glow; ctx.shadowBlur = 15;
-    for (let i = 0; i < 3; i++) {
-        ctx.rotate((Math.PI * 2) / 3); ctx.beginPath();
-        ctx.moveTo(0, -sz); ctx.lineTo(sz / 2, 0); ctx.lineTo(0, sz / 2); ctx.lineTo(-sz / 2, 0); ctx.closePath(); ctx.fill();
-    }
-    ctx.shadowBlur = 0; const rot2 = -time * 1.5;
-    for (let i = 0; i < 4; i++) {
-        const ang = rot2 + (i * Math.PI / 2); const dist = sz * 1.8;
-        const ox = Math.cos(ang) * dist; const oy = Math.sin(ang) * dist;
-        ctx.fillStyle = colors.top; ctx.fillRect(ox - 1, oy - 1, 3, 3);
-    }
+    const radius = TILE_SIZE * 0.44 * pulse;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(radius * 0.83, radius);
+    ctx.fillStyle = colors.top;
+    ctx.shadowColor = colors.glow;
+    ctx.shadowBlur = 16;
+    ctx.beginPath();
+    ctx.moveTo(0, -1);
+    ctx.lineTo(1, 0);
+    ctx.lineTo(0, 1);
+    ctx.lineTo(-1, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = colors.side;
+    ctx.beginPath();
+    ctx.moveTo(-1, 0);
+    ctx.lineTo(0, 1);
+    ctx.lineTo(1, 0);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.64)';
+    ctx.beginPath();
+    ctx.moveTo(-1, 0);
+    ctx.lineTo(0, -1);
+    ctx.lineTo(0.3, 0);
+    ctx.fill();
+    ctx.fillStyle = colors.top;
+    ctx.beginPath();
+    ctx.moveTo(-0.3, 0);
+    ctx.lineTo(0.3, 0);
+    ctx.lineTo(0, 1);
+    ctx.fill();
     ctx.restore();
 }
 
@@ -715,22 +704,22 @@ function renderBoardBuffer() {
                 // Convex Cell (Raised) - Enhanced
                 const d = 3;
                 // Side Shadow (Volume)
-                boardCtx.fillStyle = '#0a0a20';
+                boardCtx.fillStyle = '#071520';
                 drawRoundedRectInCtx(boardCtx, px + 2, py + 2 + d, size, size, r); boardCtx.fill();
 
                 // Top Face Gradient
                 const grad = boardCtx.createLinearGradient(px, py, px + size, py + size);
-                grad.addColorStop(0, '#444485'); // Dimmed Top-Left (was #5a5aa0)
-                grad.addColorStop(1, '#222250'); // Dimmed Bottom-Right (was #323260)
+                grad.addColorStop(0, '#18364a');
+                grad.addColorStop(1, '#0c202f');
                 boardCtx.fillStyle = grad;
                 drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, r); boardCtx.fill();
 
                 // Top Edge Highlight (Soft Glint)
-                boardCtx.fillStyle = 'rgba(255, 255, 255, 0.10)';
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size / 2, r); boardCtx.fill();
+                boardCtx.fillStyle = 'rgba(129, 224, 244, 0.08)';
+                drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, 2, 1); boardCtx.fill();
             } else {
                 // Concave Cell (Sunken) - Enhanced
-                const brightness = Math.max(8, 35 - (hitCount * 4)); // Reduced max brightness (was 40)
+                const brightness = Math.max(5, 13 - hitCount);
 
                 // 1. Wall/Shadow (Darkest)
                 boardCtx.fillStyle = '#020205';
@@ -738,8 +727,8 @@ function renderBoardBuffer() {
 
                 // 2. Floor with Inner Shadow Gradient
                 const floorGrad = boardCtx.createLinearGradient(px, py, px, py + size);
-                floorGrad.addColorStop(0, `hsl(230, 25%, ${brightness * 0.4}%)`); // Deep shadow at top
-                floorGrad.addColorStop(1, `hsl(230, 25%, ${brightness}%)`);       // Liter at bottom
+                floorGrad.addColorStop(0, `hsl(204, 47%, ${brightness * 0.4}%)`); // Deep shadow at top
+                floorGrad.addColorStop(1, `hsl(204, 47%, ${brightness}%)`);       // Liter at bottom
                 boardCtx.fillStyle = floorGrad;
                 drawRoundedRectInCtx(boardCtx, px + 2, py + 5, size, size - 3, r); boardCtx.fill();
 
@@ -779,64 +768,30 @@ function drawBoardBorder() {
     ctx.strokeRect(0, 0, canvas.width, canvas.height); ctx.shadowBlur = 0;
 }
 
-function drawPauseOverlay() {
-    ctx.save();
-    ctx.fillStyle = 'rgba(5, 5, 16, 0.65)';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const cx = canvas.width / 2;
-    const cy = canvas.height / 2;
-    const boxW = 280;
-    const boxH = 110;
-
-    ctx.fillStyle = 'rgba(15, 22, 38, 0.9)';
-    ctx.strokeStyle = '#00ffcc';
-    ctx.lineWidth = 2;
-    ctx.shadowColor = '#00ffcc';
-    ctx.shadowBlur = 25;
-    drawRoundedRect(cx - boxW / 2, cy - boxH / 2, boxW, boxH, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.shadowBlur = 12;
-    ctx.font = 'bold 30px Orbitron';
-    ctx.fillStyle = '#00ffcc';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('SYSTEM PAUSED', cx, cy - 14);
-
-    ctx.shadowBlur = 0;
-    ctx.font = '12px Orbitron';
-    ctx.fillStyle = '#8899aa';
-    ctx.fillText('Press SPACE or ▶ to resume', cx, cy + 24);
-    ctx.restore();
-}
-
 function spawnFood() {
-    let v = false;
-    while (!v) {
-        food = { x: Math.floor(Math.random() * GRID_W), y: Math.floor(Math.random() * GRID_H) };
-        v = true;
-        for (let p of snake) if (p.x === food.x && p.y === food.y) { v = false; break; }
-        if (goldenFood && food.x === goldenFood.x && food.y === goldenFood.y) v = false;
+    const id = p => p.y * GRID_W + p.x;
+    const occupied = new Set(snake.map(id));
+    const free = [];
+    for (let i = 0; i < GRID_W * GRID_H; i++) {
+        if (!occupied.has(i)) free.push(i);
     }
+    if (!free.length) return false;
+    if (goldenFood && free.length > 1 && !occupied.has(id(goldenFood))) free.splice(free.indexOf(id(goldenFood)), 1);
+    else goldenFood = null;
 
-    if (Math.random() < currentGoldenChance) {
-        let gv = false;
-        let attempts = 0;
-        while (!gv && attempts < 100) {
-            attempts++;
-            goldenFood = { x: Math.floor(Math.random() * GRID_W), y: Math.floor(Math.random() * GRID_H) };
-            gv = !(goldenFood.x === food.x && goldenFood.y === food.y);
-            if (gv) {
-                for (let p of snake) if (p.x === goldenFood.x && p.y === goldenFood.y) { gv = false; break; }
-            }
-        }
-        goldenFoodTimer = 5000; // 5 seconds lifespan
-        currentGoldenChance = 0.05; // Reset to 5%
-    } else {
-        currentGoldenChance = Math.min(0.40, currentGoldenChance + 0.02); // Cap at 40%
+    function takeCell() {
+        const i = free.splice(Math.floor(Math.random() * free.length), 1)[0];
+        return { x: i % GRID_W, y: Math.floor(i / GRID_W) };
     }
+    food = takeCell();
+    if (free.length && Math.random() < currentGoldenChance) {
+        goldenFood = takeCell();
+        goldenFoodTimer = 5000;
+        currentGoldenChance = 0.05;
+    } else {
+        currentGoldenChance = Math.min(0.40, currentGoldenChance + 0.02);
+    }
+    return true;
 }
 
 function getThemeColors(h) { return { top: `hsl(${h}, 100%, 50%)`, side: `hsl(${h}, 100%, 30%)`, glow: `hsl(${h}, 100%, 50%)` }; }
@@ -872,14 +827,14 @@ function renderFloatingTexts(dt) {
         if (f.life <= 0) { floatingTexts.splice(i, 1); continue; }
 
         const progress = 1 - f.life;
-        const scale = 0.5 + Math.sin(progress * Math.PI * 0.5) * 2.5;
-
+        const scale = 0.8 + Math.sin(progress * Math.PI * 0.5) * 0.55;
         ctx.save();
-        ctx.translate(f.x, f.y + f.off);
+        ctx.font = 'bold 30px Orbitron, sans-serif';
+        const halfWidth = ctx.measureText(f.text).width * scale / 2 + 8;
+        ctx.translate(Math.max(halfWidth, Math.min(canvas.width - halfWidth, f.x)),
+            Math.max(30, f.y + f.off));
         ctx.scale(scale, scale);
         ctx.globalAlpha = f.life;
-
-        ctx.font = 'bold 32px Orbitron';
 
         // 1. Draw thick stroke for contrast on ANY background
         ctx.strokeStyle = '#000';
@@ -905,10 +860,9 @@ function formatDuration(ms) {
 
 function updateTimerUI() {
     const formatted = formatDuration(sessionElapsedMs);
-    if (elements.duration) elements.duration.innerText = formatted;
-    if (elements.efficiency) {
-        elements.efficiency.innerText = foodsEaten > 0 ? (sessionElapsedMs / (foodsEaten * 1000)).toFixed(1) + 's' : '0s';
-    }
+    const efficiency = foodsEaten ? (sessionElapsedMs / (foodsEaten * 1000)).toFixed(1) + 's' : '0s';
+    if (elements.duration.textContent !== formatted) elements.duration.textContent = formatted;
+    if (elements.efficiency.textContent !== efficiency) elements.efficiency.textContent = efficiency;
 }
 
 function triggerMinuteMilestone(mins) {
@@ -943,67 +897,97 @@ function renderMinuteBanner(dt) {
     ctx.restore();
 }
 
+function fitMobileBar() {
+    const bar = elements.mobileBar;
+    if (!bar.clientWidth) return;
+    bar.style.removeProperty('--hud-size');
+    bar.classList.remove('compact');
+    if (bar.scrollWidth <= bar.clientWidth) return;
+    bar.classList.add('compact');
+    for (let size = 13; size >= 10 && bar.scrollWidth > bar.clientWidth; size--) {
+        bar.style.setProperty('--hud-size', size + 'px');
+    }
+}
+
 function updateStatsUI(s) {
-    if (elements.score) elements.score.innerText = s;
-    if (elements.mScore) elements.mScore.innerText = s;
-    if (elements.apples) elements.apples.innerText = foodsEaten;
-    if (elements.mApples) elements.mApples.innerText = foodsEaten;
+    elements.score.textContent = elements.mScore.textContent = s;
+    elements.apples.textContent = elements.mApples.textContent = foodsEaten;
+    elements.best.textContent = elements.mBest.textContent = highScore;
 
-    const best = parseInt(localStorage.getItem('snakeHighScore') || 0);
-    if (elements.best) elements.best.innerText = best;
-    if (elements.mBest) elements.mBest.innerText = best;
+    const ratio = highScore > 0 ? Math.min(100, Math.floor((s / highScore) * 100)) : 0;
+    elements.progress.style.width = ratio + '%';
+    elements.ratio.textContent = ratio + '% of Best';
 
-    const ratio = best > 0 ? Math.min(100, Math.floor((s / best) * 100)) : 0;
-    if (elements.progress) elements.progress.style.width = ratio + '%';
-    if (elements.ratio) elements.ratio.innerText = ratio + '% of Best';
-
-    const currentDelta = getProjectedAverageDelta(s);
-    applyDeltaIndicator(elements.mCurrentDelta, currentDelta);
-
+    const delta = gameState === STATE_START ? 0 : getProjectedAverageDelta(s);
+    applyDeltaIndicator(elements.mCurrentDelta, delta);
+    fitMobileBar();
     updateTimerUI();
+    return delta;
+}
+
+function showHome() {
+    elements.homeBest.textContent = highScore;
+    elements.homeAverage.textContent = getAverageScorePrecise().toFixed(2);
+    elements.intro.classList.remove('hidden');
+    elements.statsSummary.classList.add('hidden');
+    elements.playLabel.textContent = 'Play';
+    elements.resetStatsBtnOverlay.classList.remove('hidden');
+    showRecords(false);
 }
 
 function gameOver() {
-    gameState = STATE_DEAD; audio.playGameOver();
-    glitchTimer = 1500; shakeIntensity = 40;
+    if (gameState !== STATE_PLAYING || isPaused) return;
+    gameState = STATE_DEAD;
+    audio.playGameOver();
+    shakeIntensity = 40;
+    elements.pauseBtnMobile.disabled = true;
 
-    // PHYSICAL DISINTEGRATION: Capture body segments
-    dyingSnake = snake.map((s, i) => ({
+    dyingSnake = snake.map(s => ({
         x: s.x, y: s.y,
-        // More explosive power: 0.3 -> 0.8
         vx: (Math.random() - 0.5) * 0.8,
-        vy: (Math.random() - 0.5) * 0.8 - 0.5, // Initial upward pop
-        life: 1.0 + Math.random() * 0.5, hasFood: s.hasFood, angle: (Math.random() * 0.2)
+        vy: (Math.random() - 0.5) * 0.8 - 0.5,
+        life: 1.0 + Math.random() * 0.5, hasFood: s.hasFood, angle: Math.random() * 0.2
     }));
+    for (const s of snake) spawnParticles(s.x, s.y, snakeHue, 20);
 
-    for (let s of snake) spawnParticles(s.x, s.y, snakeHue, 20);
-
-    const h1 = elements.startScreen.querySelector('h1');
-    const p = elements.startScreen.querySelector('p');
-
-    if (score > highScore) {
+    const isRecord = score > highScore;
+    if (isRecord) {
         highScore = score;
         localStorage.setItem('snakeHighScore', highScore);
-        if (h1) h1.textContent = "NEW RECORD!";
-    } else {
-        if (h1) h1.textContent = "GAME OVER";
     }
+    // The live projection must use the history before this round is appended.
+    const delta = updateStatsUI(score);
+    const entry = saveScore(score, formatDuration(sessionElapsedMs));
+    const rank = scoreHistory.reduce((place, other) => other.score > score ? place + 1 : place, 1);
 
-    const sessionDurationFormatted = formatDuration(sessionElapsedMs);
-    if (p) p.textContent = `Score: ${score} | Apples: ${foodsEaten} | Time: ${sessionDurationFormatted}`;
-    if (elements.startBtn) elements.startBtn.textContent = "REBOOT SYSTEM";
+    elements.intro.classList.add('hidden');
+    elements.resetStatsBtnOverlay.classList.add('hidden');
+    elements.statsSummary.classList.remove('hidden');
+    elements.statsSummary.classList.toggle('record', isRecord);
+    elements.resultTitle.textContent = isRecord ? 'New record' : 'Game over';
+    elements.lastSessionTime.textContent = entry.duration;
+    elements.avgScore.textContent = getAverageScorePrecise().toFixed(2);
+    applyDeltaIndicator(elements.avgDelta, delta);
+    elements.rank.textContent = '#' + rank + ' of ' + scoreHistory.length;
+    elements.playLabel.textContent = 'Play again';
 
-    // Score History Management
-    const averageBefore = getAverageScorePrecise();
-    saveScore(score, sessionDurationFormatted);
-    const averageAfter = getAverageScorePrecise();
-    updateGameOverUI(score, sessionDurationFormatted, averageAfter, averageAfter - averageBefore);
+    resultTimer = setTimeout(() => {
+        elements.startScreen.classList.remove('hidden');
+        elements.resetBestBtn.disabled = false;
+        animateScore(entry.score);
+    }, 1100);
+}
 
-    setTimeout(() => {
-        if (gameState === STATE_DEAD && elements.startScreen) {
-            elements.startScreen.classList.remove('hidden');
-        }
-    }, 1500); // Reduced delay for better feel
+function animateScore(points) {
+    elements.lastScore.classList.toggle('long-score', points >= 10000);
+    const start = performance.now();
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    function tick(now) {
+        const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, (now - start) / 480));
+        elements.lastScore.textContent = Math.round(points * (1 - (1 - progress) ** 3));
+        if (progress < 1) scoreFrame = requestAnimationFrame(tick);
+    }
+    tick(start);
 }
 
 function saveScore(s, durationStr) {
@@ -1014,228 +998,194 @@ function saveScore(s, durationStr) {
         timestamp: Date.now()
     };
     scoreHistory.push(entry);
+    scoreTotal += s;
     localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(scoreHistory));
+    return entry;
 }
 
-function getAverageScorePrecise(scores = scoreHistory) {
-    if (!scores || scores.length === 0) return 0;
-    const total = scores.reduce((acc, curr) => acc + curr.score, 0);
-    return total / scores.length;
+function getAverageScorePrecise() {
+    return scoreHistory.length ? scoreTotal / scoreHistory.length : 0;
 }
 
 function getProjectedAverageDelta(currentScore) {
-    const gamesCount = scoreHistory.length;
-    const averageBefore = getAverageScorePrecise();
-    const projectedAverage = gamesCount > 0
-        ? ((averageBefore * gamesCount) + currentScore) / (gamesCount + 1)
-        : currentScore;
-    return projectedAverage - averageBefore;
+    return (scoreTotal + currentScore) / (scoreHistory.length + 1) - getAverageScorePrecise();
 }
 
 function applyDeltaIndicator(el, delta) {
-    if (!el) return;
-    const epsilon = 0.0001;
     const abs = Math.abs(delta).toFixed(2);
+    const trend = abs === '0.00' ? 'neutral' : delta > 0 ? 'up' : 'down';
     el.classList.remove('delta-up', 'delta-down', 'delta-neutral');
-
-    if (delta > epsilon) {
-        el.classList.add('delta-up');
-        el.textContent = `\u2191${abs}`;
-        return;
-    }
-    if (delta < -epsilon) {
-        el.classList.add('delta-down');
-        el.textContent = `\u2193${abs}`;
-        return;
-    }
-    el.classList.add('delta-neutral');
-    el.textContent = '0.00';
+    el.classList.add('delta-' + trend);
+    el.textContent = (trend === 'up' ? '\u2191' : trend === 'down' ? '\u2193' : '') + abs;
 }
 
-function renderLeaderboardTable(highlightScore = null) {
-    if (!elements.leaderboardBody) return;
-    if (!scoreHistory || scoreHistory.length === 0) {
-        if (elements.leaderboardContainer) elements.leaderboardContainer.classList.add('hidden');
-        if (elements.startScreen) elements.startScreen.classList.remove('has-leaderboard');
-        return;
-    }
+function showRecords(visible) {
+    elements.menu.classList.toggle('hidden', visible);
+    elements.leaderboardContainer.classList.toggle('hidden', !visible);
+    if (!visible) return;
 
-    const topTen = [...scoreHistory]
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 10);
-
-    elements.leaderboardBody.innerHTML = '';
+    const current = gameState === STATE_DEAD ? scoreHistory.at(-1) : null;
+    const topTen = [...scoreHistory].sort((a, b) => b.score - a.score || b.timestamp - a.timestamp).slice(0, 10);
+    elements.emptyRecords.classList.toggle('hidden', topTen.length > 0);
+    elements.leaderboardBody.replaceChildren();
     topTen.forEach((entry, index) => {
-        const row = document.createElement('tr');
-        if (highlightScore !== null && entry.score === highlightScore && entry.timestamp >= Date.now() - 5000) {
-            row.classList.add('top-record');
-        }
-        row.innerHTML = `
-            <td>${index + 1}</td>
-            <td>${entry.score}</td>
-            <td>${entry.duration || '—'}</td>
-            <td>${entry.date}</td>
-        `;
-        elements.leaderboardBody.appendChild(row);
+        const row = elements.leaderboardBody.insertRow();
+        if (entry === current) row.classList.add('top-record');
+        const medal = document.createElement('span');
+        medal.textContent = index + 1;
+        row.insertCell().append(medal);
+        row.insertCell().textContent = entry.score;
+        row.insertCell().textContent = entry.duration || '\u2014';
+        row.insertCell().textContent = entry.date;
     });
-    if (elements.leaderboardContainer) elements.leaderboardContainer.classList.remove('hidden');
-    if (elements.startScreen) elements.startScreen.classList.add('has-leaderboard');
 }
 
-function updateGameOverUI(currentScore, sessionDurationFormatted, averageAfter, averageDelta) {
-    if (elements.lastScore) elements.lastScore.textContent = currentScore;
-    if (elements.lastSessionTime) elements.lastSessionTime.textContent = sessionDurationFormatted;
-    if (elements.avgScore) elements.avgScore.textContent = averageAfter.toFixed(2);
-    applyDeltaIndicator(elements.avgDelta, averageDelta);
-    if (elements.statsSummary) elements.statsSummary.classList.remove('hidden');
-
-    renderLeaderboardTable(currentScore);
-
-    if (elements.startPrompt) elements.startPrompt.classList.add('hidden');
+function setControls(scheme) {
+    controlScheme = scheme;
+    elements.schemeSelect.value = scheme;
+    elements.schemeSelectMobile.value = scheme;
+    elements.joystickZone.classList.toggle('hidden', scheme !== 'joystick');
+    elements.splitZone.classList.toggle('hidden', scheme !== 'split');
 }
 
 function initMobileControls() {
-    // Sync UI with initial state
-    if (elements.schemeSelect) elements.schemeSelect.value = controlScheme;
-    if (elements.schemeSelectMobile) elements.schemeSelectMobile.value = controlScheme;
-    updateControlVisibility();
-
-    function updateControlVisibility() {
-        if (!elements.joystickZone || !elements.splitZone) return;
-        elements.joystickZone.classList.add('hidden');
-        elements.splitZone.classList.add('hidden');
-        if (controlScheme === 'joystick') elements.joystickZone.classList.remove('hidden');
-        if (controlScheme === 'split') elements.splitZone.classList.remove('hidden');
+    if (window.innerWidth <= 950 && controlScheme === 'keyboard') setControls('split');
+    else setControls(controlScheme);
+    for (const select of [elements.schemeSelect, elements.schemeSelectMobile]) {
+        select.addEventListener('change', () => setControls(select.value));
     }
 
-    const onSchemeChange = (e) => {
-        controlScheme = e.target.value;
-        if (elements.schemeSelect) elements.schemeSelect.value = controlScheme;
-        if (elements.schemeSelectMobile) elements.schemeSelectMobile.value = controlScheme;
-        updateControlVisibility();
-    };
-
-    if (elements.schemeSelect) elements.schemeSelect.addEventListener('change', onSchemeChange);
-    if (elements.schemeSelectMobile) elements.schemeSelectMobile.addEventListener('change', onSchemeChange);
-
-    // GLOBAL SWIPE (Works everywhere for maximum reach)
     let touchStart = null;
     document.addEventListener('touchstart', e => {
-        touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        if (controlScheme !== 'swipe' || e.target.closest('button, select') || e.touches.length !== 1) {
+            touchStart = null;
+            return;
+        }
+        touchStart = e.touches[0];
     }, { passive: true });
 
     document.addEventListener('touchend', e => {
         if (!touchStart || controlScheme !== 'swipe') return;
-        const dx = e.changedTouches[0].clientX - touchStart.x;
-        const dy = e.changedTouches[0].clientY - touchStart.y;
-        let triggered = false;
-        if (Math.abs(dx) > Math.abs(dy)) {
-            if (Math.abs(dx) > 25) { handleInput(dx > 0 ? 'Right' : 'Left'); triggered = true; }
-        } else {
-            if (Math.abs(dy) > 25) { handleInput(dy > 0 ? 'Down' : 'Up'); triggered = true; }
-        }
-        if (triggered) {
-            audio.playClick();
-            if (navigator.vibrate) navigator.vibrate(10);
-        }
+        const dx = e.changedTouches[0].clientX - touchStart.clientX;
+        const dy = e.changedTouches[0].clientY - touchStart.clientY;
+        touchStart = null;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) > 25) turn(dx, dy);
     }, { passive: true });
 
-    // JOYSTICK (Improved Precision)
-    let joyTouchId = null;
-    joystickBase.addEventListener('touchstart', e => {
-        joyTouchId = e.changedTouches[0].identifier;
-        updateJoystick(e.targetTouches[0]);
-        e.preventDefault();
-    }, { passive: false });
-
-    window.addEventListener('touchmove', e => {
-        if (joyTouchId === null) return;
-        for (let t of e.changedTouches) {
-            if (t.identifier === joyTouchId) {
-                updateJoystick(t);
-                e.preventDefault();
-            }
-        }
-    }, { passive: false });
-
-    window.addEventListener('touchend', e => {
-        if (joyTouchId === null) return;
-        for (let t of e.changedTouches) {
-            if (t.identifier === joyTouchId) {
-                joyTouchId = null;
-                joystickStick.style.transform = `translate(-50%, -50%)`;
-            }
-        }
-    });
-
-    function updateJoystick(touch) {
-        const rect = joystickBase.getBoundingClientRect();
-        const center = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        const dx = touch.clientX - center.x;
-        const dy = touch.clientY - center.y;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const maxDist = rect.width / 2 - 10;
-        const angle = Math.atan2(dy, dx);
-
-        const sx = Math.cos(angle) * Math.min(dist, maxDist);
-        const sy = Math.sin(angle) * Math.min(dist, maxDist);
-        joystickStick.style.transform = `translate(calc(-50% + ${sx}px), calc(-50% + ${sy}px))`;
-
-        // More sensitive threshold for direction changes
-        if (dist > 15) {
-            let nextDir = "";
-            if (Math.abs(dx) > Math.abs(dy)) nextDir = dx > 0 ? 'Right' : 'Left';
-            else nextDir = dy > 0 ? 'Down' : 'Up';
-
-            const last = inputQueue.length > 0 ? inputQueue[inputQueue.length - 1] : direction;
-            const isOpposite = (nextDir === 'Up' && last.y === 1) || (nextDir === 'Down' && last.y === -1) || (nextDir === 'Left' && last.x === 1) || (nextDir === 'Right' && last.x === -1);
-
-            if (!isOpposite) {
-                const currentLastDir = last.x + "," + last.y;
-                handleInput(nextDir);
-                const newLast = inputQueue[inputQueue.length - 1];
-                if (newLast && (newLast.x + "," + newLast.y) !== currentLastDir) {
-                    audio.playClick();
-                    if (navigator.vibrate) navigator.vibrate(10);
-                }
-            }
-        }
+    function turn(dx, dy) {
+        if (Math.abs(dx) > Math.abs(dy)) handleInput(dx > 0 ? 'Right' : 'Left');
+        else handleInput(dy > 0 ? 'Down' : 'Up');
     }
 
-    // DPAD Buttons (Two-handed ergonomy)
-    document.querySelectorAll('.ctrl-btn').forEach(btn => {
-        btn.addEventListener('touchstart', e => {
-            handleInput(btn.dataset.dir.charAt(0).toUpperCase() + btn.dataset.dir.slice(1));
-            audio.playClick();
-            if (navigator.vibrate) navigator.vibrate(10);
-            e.preventDefault();
-        }, { passive: false });
+    const { joystickBase, joystickStick } = elements;
+    joystickBase.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || isPaused || gameState !== STATE_PLAYING) return;
+        joystickBase.setPointerCapture(e.pointerId);
+        updateJoystick(e);
+    });
+    joystickBase.addEventListener('pointermove', e => {
+        if (joystickBase.hasPointerCapture(e.pointerId)) updateJoystick(e);
+    });
+    joystickBase.addEventListener('lostpointercapture', () => {
+        joystickStick.style.transform = '';
     });
 
+    function updateJoystick(e) {
+        const rect = joystickBase.getBoundingClientRect();
+        const dx = e.clientX - (rect.left + rect.width / 2);
+        const dy = e.clientY - (rect.top + rect.height / 2);
+        const distance = Math.hypot(dx, dy);
+        const radius = (rect.width - joystickStick.offsetWidth) / 2;
+        const scale = Math.min(1, radius / (distance || 1));
+        joystickStick.style.transform = `translate(-50%, -50%) translate(${dx * scale}px, ${dy * scale}px)`;
+        if (distance > 15) turn(dx, dy);
+    }
+
+    document.querySelectorAll('.ctrl-btn').forEach(btn => {
+        const dir = btn.dataset.dir[0].toUpperCase() + btn.dataset.dir.slice(1);
+        btn.addEventListener('pointerdown', e => {
+            e.preventDefault();
+            handleInput(dir);
+        });
+        btn.addEventListener('click', e => {
+            if (e.detail === 0) handleInput(dir);
+        });
+    });
 }
 
 function handleInput(dirStr) {
-    const last = inputQueue.length > 0 ? inputQueue[inputQueue.length - 1] : direction;
-    switch (dirStr) {
-        case 'Up': if (last.y === 0) inputQueue.push({ x: 0, y: -1 }); break;
-        case 'Down': if (last.y === 0) inputQueue.push({ x: 0, y: 1 }); break;
-        case 'Left': if (last.x === 0) inputQueue.push({ x: -1, y: 0 }); break;
-        case 'Right': if (last.x === 0) inputQueue.push({ x: 1, y: 0 }); break;
-    }
+    if (gameState !== STATE_PLAYING || isPaused) return;
+    const last = inputQueue.at(-1) || direction;
+    const next = {
+        Up: { x: 0, y: -1 }, Down: { x: 0, y: 1 },
+        Left: { x: -1, y: 0 }, Right: { x: 1, y: 0 }
+    }[dirStr];
+    if (last.x * next.x + last.y * next.y !== 0) return; // Only perpendicular turns are valid.
+    inputQueue.push(next);
     if (inputQueue.length > 5) inputQueue.shift();
+    if (controlScheme !== 'keyboard') {
+        audio.playClick();
+        navigator.vibrate?.(10);
+    }
+}
+
+function pauseGame() {
+    if (gameState !== STATE_PLAYING) return;
+    clearInterval(resumeTimer);
+    resumeTimer = null;
+    isPaused = true;
+    elements.pauseScreen.classList.remove('hidden');
+    elements.pauseMenu.classList.remove('hidden');
+    elements.countdown.textContent = '';
+    elements.pauseBtnMobile.disabled = false;
+    elements.pauseBtnMobile.title = 'Resume';
+    elements.pauseBtnMobile.setAttribute('aria-label', 'Resume');
 }
 
 function togglePause() {
-    if (gameState !== STATE_PLAYING) return;
-    isPaused = !isPaused;
-    if (elements.pauseBtnMobile) {
-        elements.pauseBtnMobile.textContent = isPaused ? '▶' : '⏸';
-    }
+    if (gameState !== STATE_PLAYING || resumeTimer !== null) return;
+    if (!isPaused) return pauseGame();
+
+    elements.pauseMenu.classList.add('hidden');
+    elements.pauseBtnMobile.disabled = true;
+    let seconds = 3;
+    elements.countdown.textContent = seconds;
+    resumeTimer = setInterval(() => {
+        seconds--;
+        if (seconds > 0) {
+            elements.countdown.textContent = seconds;
+            return;
+        }
+        clearInterval(resumeTimer);
+        resumeTimer = null;
+        elements.countdown.textContent = '';
+        elements.pauseScreen.classList.add('hidden');
+        elements.pauseBtnMobile.disabled = false;
+        elements.pauseBtnMobile.title = 'Pause';
+        elements.pauseBtnMobile.setAttribute('aria-label', 'Pause');
+        lastRenderTime = performance.now();
+        isPaused = false;
+    }, 1000);
 }
 
+document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pauseGame();
+});
+
 document.addEventListener('keydown', e => {
-    if (e.code === 'Escape' || e.code === 'KeyP') { togglePause(); return; }
-    if (e.code === 'Space') { if (gameState !== STATE_PLAYING) startGame(); else togglePause(); e.preventDefault(); return; }
+    if (e.target.matches('select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.code === 'Escape' && !elements.leaderboardContainer.classList.contains('hidden')) {
+        showRecords(false);
+        return;
+    }
+    if (e.code === 'Escape' || e.code === 'KeyP' || e.code === 'Space') {
+        if (e.code === 'Space' && e.target.matches('button') && !e.target.disabled) return;
+        e.preventDefault();
+        if (e.repeat) return;
+        if (gameState === STATE_PLAYING) togglePause();
+        else if (e.code === 'Space' && !elements.menu.classList.contains('hidden')) startGame();
+        return;
+    }
     const keyMap = {
         ArrowUp: 'Up', KeyW: 'Up',
         ArrowDown: 'Down', KeyS: 'Down',
@@ -1248,29 +1198,58 @@ document.addEventListener('keydown', e => {
     }
 });
 
-if (elements.pauseBtnMobile) {
-    elements.pauseBtnMobile.addEventListener('click', () => {
-        togglePause();
-        audio.playClick();
+function resetAllStats() {
+    if (gameState === STATE_PLAYING || !confirm('Delete your best score and entire game history? This cannot be undone.')) return;
+    cancelAnimationFrame(scoreFrame);
+    gameState = STATE_START;
+    highScore = 0;
+    scoreTotal = 0;
+    scoreHistory = [];
+    score = 0;
+    foodsEaten = 0;
+    sessionElapsedMs = 0;
+    localStorage.removeItem('snakeHighScore');
+    localStorage.removeItem(STORAGE_KEY_HISTORY);
+    updateStatsUI(0);
+    showHome();
+}
+
+elements.pauseBtnMobile.addEventListener('click', togglePause);
+elements.resumeBtn.addEventListener('click', togglePause);
+elements.recordsBtn.addEventListener('click', () => showRecords(true));
+elements.backBtn.addEventListener('click', () => showRecords(false));
+elements.resetBestBtn.addEventListener('click', resetAllStats);
+elements.resetStatsBtnOverlay.addEventListener('click', resetAllStats);
+elements.startBtn.addEventListener('click', startGame);
+init();
+
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', async () => {
+        const workerURL = new URL('./sw.js', document.baseURI).href;
+        let controller = navigator.serviceWorker.controller;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            const previous = controller;
+            controller = navigator.serviceWorker.controller;
+            // A first install or a switch from the legacy versioned URL already has the new page.
+            if (!previous || !controller) return;
+            if (previous.scriptURL !== workerURL && controller.scriptURL === workerURL) return;
+            if (gameState === STATE_START && !elements.menu.classList.contains('hidden')) {
+                location.reload();
+            } else {
+                elements.updateBtn.classList.remove('hidden');
+            }
+        });
+        elements.updateBtn.addEventListener('click', () => location.reload());
+        try {
+            const registration = await navigator.serviceWorker.register(workerURL, { updateViaCache: 'none' });
+            const check = () => {
+                if (!document.hidden && navigator.onLine) registration.update().catch(error => console.warn('Update check failed', error));
+            };
+            document.addEventListener('visibilitychange', check);
+            window.addEventListener('online', check);
+            setInterval(check, 300000);
+        } catch (error) {
+            console.warn('Offline support unavailable', error);
+        }
     });
 }
-
-function resetAllStats() {
-    if (confirm("Reset best score?")) {
-        highScore = 0;
-        localStorage.setItem('snakeHighScore', 0);
-        scoreHistory = [];
-        localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify([]));
-        updateStatsUI(score);
-        if (elements.statsSummary) elements.statsSummary.classList.add('hidden');
-        if (elements.leaderboardContainer) elements.leaderboardContainer.classList.add('hidden');
-        if (elements.startScreen) elements.startScreen.classList.remove('has-leaderboard');
-        if (elements.startPrompt) elements.startPrompt.classList.remove('hidden');
-    }
-}
-
-if (elements.resetBestBtn) elements.resetBestBtn.addEventListener('click', resetAllStats);
-if (elements.resetStatsBtnOverlay) elements.resetStatsBtnOverlay.addEventListener('click', resetAllStats);
-
-if (elements.startBtn) elements.startBtn.addEventListener('click', startGame);
-init();

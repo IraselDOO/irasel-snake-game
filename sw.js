@@ -1,54 +1,39 @@
-const CACHE_NAME = 'neon-snake-v2.18.3'; // Updated to match game version
+const CACHE_PREFIX = 'neon-snake-';
+const CACHE_NAME = CACHE_PREFIX + 'v2.19.0';
 const ASSETS = [
     './',
     'index.html',
-    'style.css?v=2.18.3',
-    'script.js?v=2.18.3',
+    'style.css?v=2.19.0',
+    'script.js?v=2.19.0',
     'icon-192.png',
     'icon-512.png',
     'manifest.json'
 ];
 
 self.addEventListener('install', event => {
-    // Force this new service worker to become the active one, bypassing the "waiting" state
-    self.skipWaiting();
-
-    event.waitUntil(
-        caches.open(CACHE_NAME).then(cache => {
-            return Promise.allSettled(
-                ASSETS.map(asset => cache.add(asset))
-            );
-        })
-    );
-});
-
-self.addEventListener('message', event => {
-    if (event.data && event.data.type === 'SKIP_WAITING') {
-        self.skipWaiting();
-    }
+    event.waitUntil((async () => {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.addAll(ASSETS.map(path => new Request(path, { cache: 'reload' })));
+        await self.skipWaiting();
+    })());
 });
 
 self.addEventListener('activate', event => {
-    // Claim any clients immediately, so the page is controlled by this SW without a reload
-    event.waitUntil(clients.claim());
-
-    // Clean up old caches
-    event.waitUntil(
-        caches.keys().then(keys => Promise.all(
-            keys.map(key => {
-                if (key !== CACHE_NAME) return caches.delete(key);
-            })
-        ))
-    );
+    event.waitUntil((async () => {
+        const keys = await caches.keys();
+        await Promise.all(keys
+            .filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
+            .map(key => caches.delete(key)));
+        await self.clients.claim();
+    })());
 });
 
 self.addEventListener('fetch', event => {
-    event.respondWith(
-        caches.match(event.request).then(response => {
-            // Return cached response if found, else fetch from network
-            return response || fetch(event.request).catch(() => {
-                // Optional: Return a fallback page (not implemented here)
-            });
-        })
-    );
+    const request = event.request;
+    if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+    event.respondWith((async () => {
+        const cache = await caches.open(CACHE_NAME);
+        const cached = await cache.match(request);
+        return cached || fetch(request);
+    })());
 });

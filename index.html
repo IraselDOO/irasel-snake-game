@@ -6,68 +6,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Neon Snake 3D Pro</title>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=2.18.3">
+    <link rel="stylesheet" href="style.css?v=2.19.0">
 
     <!-- PWA Setup -->
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#00ffcc">
+    <meta name="theme-color" content="#041118">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="apple-touch-icon" href="icon-512.png">
 
-    <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', async () => {
-                let refreshing = false;
-
-                navigator.serviceWorker.addEventListener('controllerchange', () => {
-                    if (refreshing) return;
-                    refreshing = true;
-                    window.location.reload();
-                });
-
-                try {
-                    const reg = await navigator.serviceWorker.register('./sw.js?v=2.18.3');
-                    await reg.update();
-
-                    const activateUpdate = () => {
-                        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-                    };
-
-                    reg.addEventListener('updatefound', () => {
-                        const newWorker = reg.installing;
-                        if (!newWorker) return;
-                        newWorker.addEventListener('statechange', () => {
-                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                                activateUpdate();
-                            }
-                        });
-                    });
-
-                    if (reg.waiting) activateUpdate();
-                    setInterval(() => reg.update(), 300000);
-                } catch (e) {
-                    console.error('Service worker registration failed:', e);
-                }
-            });
-        }
-    </script>
 </head>
 
 <body>
-    <svg style="position: absolute; width: 0; height: 0;" aria-hidden="true" focusable="false">
-        <defs>
-            <filter id="chromatic">
-                <feColorMatrix type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="red" />
-                <feOffset in="red" dx="2" dy="0" result="redOffset" />
-                <feColorMatrix type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="green" />
-                <feOffset in="green" dx="-2" dy="0" result="greenOffset" />
-                <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="blue" />
-                <feBlend mode="screen" in="redOffset" in2="greenOffset" result="rg" />
-                <feBlend mode="screen" in="rg" in2="blue" />
-            </filter>
-        </defs>
-    </svg>
     <canvas id="ambientCanvas"></canvas>
 
     <!-- Landscape Warning -->
@@ -87,8 +37,8 @@
             </div>
             <div class="m-stat"><span>B:</span><span id="m-best">0</span></div>
             <div class="m-stat m-delta-stat"><span>Δ:</span><span id="m-currentDelta" class="delta-neutral">0.00</span></div>
-            <button id="pauseBtnMobile" class="m-pause-btn" title="Pause">⏸</button>
-            <select id="controlSchemeMobile" class="m-select">
+            <button id="pauseBtnMobile" class="m-pause-btn" title="Pause" disabled><span></span></button>
+            <select id="controlSchemeMobile" class="m-select" aria-label="Controls">
                 <option value="split" selected>Buttons</option>
                 <option value="swipe">Swipe</option>
                 <option value="joystick">Joystick</option>
@@ -102,14 +52,14 @@
                 <div class="stat-box">
                     <span class="label">Best Score</span>
                     <span id="bestScore" class="value">0</span>
-                    <button id="resetBestBtn" class="reset-btn" title="Reset Best Score">↺</button>
+                    <button id="resetBestBtn" class="reset-btn" title="Reset all statistics">↺</button>
                 </div>
                 <div class="stat-box">
                     <span class="label">Current</span>
                     <span id="score" class="value">0</span>
                 </div>
                 <div class="stat-box">
-                    <span class="label">Apples</span>
+                    <span class="label">Crystals</span>
                     <span id="apples" class="value">0</span>
                 </div>
                 <div class="stat-bar-container">
@@ -121,61 +71,137 @@
                 </div>
                 <div class="controls-settings">
                     <div class="label">Controls</div>
-                    <select id="controlScheme">
+                    <select id="controlScheme" aria-label="Controls">
                         <option value="keyboard">Keyboard</option>
                         <option value="swipe">Swipe</option>
                         <option value="joystick">Joystick</option>
                         <option value="split">Buttons</option>
                     </select>
                 </div>
-                <div class="stat-box small"><span class="label">Avg Spd</span><span id="efficiency"
+                <div class="stat-box small"><span class="label">Time / crystal</span><span id="efficiency"
                         class="value">0s</span></div>
                 <div class="stat-box small"><span class="label">Duration</span><span id="sessionTime"
                         class="value">0s</span></div>
+                <div class="key-hint"><kbd>WASD</kbd> Move <kbd>P</kbd> Pause</div>
             </div>
 
             <!-- Game Canvas -->
             <div class="canvas-container">
                 <canvas id="gameCanvas" width="600" height="600"></canvas>
-                <div id="startScreen" class="overlay">
-                    <div class="version-overlay"></div>
-                    <h1>NEON SNAKE</h1>
-                    <div id="statsSummary" class="stats-summary hidden">
-                        <div class="summary-item">
-                            <span class="label">Last Score</span>
-                            <span id="lastScore" class="value">0</span>
+                <section id="startScreen" class="overlay" aria-label="Game menu">
+                    <div class="menu-header">
+                        <span class="version-overlay"></span>
+                        <button id="updateBtn" class="text-btn hidden">Apply update</button>
+                    </div>
+                    <div id="menu">
+                        <div id="intro" class="scene">
+                            <svg class="reactor" viewBox="0 0 300 244" aria-hidden="true">
+                                <defs>
+                                    <linearGradient id="coil" x1=".1" y1=".1" x2=".9" y2=".9">
+                                        <stop stop-color="#a8fff3"/>
+                                        <stop offset=".24" stop-color="#00ffd5"/>
+                                        <stop offset=".73" stop-color="#00a7a8"/>
+                                        <stop offset="1" stop-color="#18355b"/>
+                                    </linearGradient>
+                                    <linearGradient id="armor" x2="0" y2="1">
+                                        <stop stop-color="#befffb"/>
+                                        <stop offset=".28" stop-color="#26ffe6"/>
+                                        <stop offset=".58" stop-color="#06c3ad"/>
+                                        <stop offset="1" stop-color="#00506b"/>
+                                    </linearGradient>
+                                    <path id="spine" d="M239 81 C276 158 208 221 130 202 C38 180 45 68 118 45 Q155 33 191 54"/>
+                                </defs>
+                                <g fill="none" stroke="#42ffdb">
+                                    <circle cx="150" cy="122" r="117" stroke-opacity=".16"/>
+                                    <circle cx="150" cy="122" r="111" stroke-opacity=".48" stroke-dasharray="1 6" stroke-width="4"/>
+                                    <circle class="orbit" cx="150" cy="122" r="117" stroke-dasharray="47 16 5 298" stroke-width="2"/>
+                                    <circle cx="150" cy="122" r="58" stroke-dasharray="64 27" stroke-opacity=".25"/>
+                                    <path stroke-opacity=".5" d="M3 122h45m204 0h45M150 1v26m0 191v25M11 119v6m278-6v6"/>
+                                    <path d="M36 119l5 3-5 3m228-6-5 3 5 3"/>
+                                </g>
+                                <g class="serpent">
+                                    <path fill="url(#coil)" d="M219 71Q248 110 227 150L244 155Q258 109 219 71"/>
+                                    <g fill="none">
+                                        <use href="#spine" stroke="#043541" stroke-width="31" stroke-dasharray="0 98 340"/>
+                                        <use href="#spine" stroke="url(#coil)" stroke-width="28" stroke-dasharray="0 99 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2 19 2"/>
+                                        <use href="#spine" stroke="url(#coil)" stroke-width="19" stroke-dasharray="0 50 14 2 14 2 15 2 0 500"/>
+                                        <use href="#spine" stroke="url(#coil)" stroke-width="11" stroke-dasharray="0 19 9 2 9 2 9 500"/>
+                                        <use href="#spine" stroke="#00313e" stroke-width="6" stroke-dasharray="0 36 420"/>
+                                        <use href="#spine" stroke="#aafff3" stroke-width="2" stroke-dasharray="0 50 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10 11 10"/>
+                                    </g>
+                                    <g transform="translate(189 54) rotate(40)">
+                                        <path d="M48 0h18l9-5m-9 5 9 5" fill="none" stroke="#ff5399" stroke-width="2"/>
+                                        <path d="M-12-13 2-23 25-21 53-10 56 0 53 10 25 21 2 23-12 13Z" fill="url(#armor)" stroke="#072939" stroke-width="3"/>
+                                        <path d="M-7 0 8-14 41-6 49 0 41 6 8 14Z" fill="#026568"/>
+                                        <path d="M-8 0 7-10 39-5 48 0 39 5 7 10Z" fill="url(#armor)"/>
+                                        <path d="m6-19 32 9-14 3-10-2Zm0 38 32-9-14-3-10 2Z" fill="#001321"/>
+                                        <path d="M15-15 30-11 21-10ZM15 15 30 11 21 10Z" fill="white"/>
+                                        <path d="m43-6 6 1m-6 11 6-1" stroke="#062335" stroke-width="2"/>
+                                    </g>
+                                </g>
+                                <g class="core">
+                                    <path fill="#ff3087" stroke="#ff99c8" d="m150 81 30 39-30 43-30-43Z"/>
+                                    <path fill="#ff90cf" d="m150 81-10 36-20 3Z"/>
+                                    <path fill="#fff0fd" d="m150 81 10 36h-20Z"/>
+                                    <path fill="#f40860" d="m150 81 30 39-20-3Z"/>
+                                    <path fill="#ff4ca7" d="m140 117 10 46 10-46Z"/>
+                                    <path fill="#b90360" d="m120 120 20-3 10 46Z"/>
+                                    <path fill="#79014c" d="m180 120-20-3-10 46Z"/>
+                                    <path fill="none" stroke="#ffcee8" d="m120 120 20-3h20l20 3m-30 43-10-46 10-36"/>
+                                </g>
+                            </svg>
+                            <h1>NEON <span>SNAKE</span></h1>
+                            <div class="summary">
+                                <div><span class="label">Best score</span><strong id="homeBest">0</strong></div>
+                                <div><span class="label">Average</span><strong id="homeAverage">0.00</strong></div>
+                            </div>
                         </div>
-                        <div class="summary-item">
-                            <span class="label">Time</span>
-                            <span id="lastSessionTime" class="value">0s</span>
+                        <div id="statsSummary" class="scene hidden">
+                            <h2 id="resultTitle">Game over</h2>
+                            <div class="score-dial">
+                                <span class="label">Last score</span>
+                                <strong id="lastScore">0</strong>
+                                <span id="rank"></span>
+                            </div>
+                            <div class="summary">
+                                <div><span class="label">Time</span><strong id="lastSessionTime">0s</strong></div>
+                                <div><span class="label">Average</span><strong id="avgScore">0.00</strong></div>
+                                <div><span class="label">Avg delta</span><strong id="avgDelta">0.00</strong></div>
+                            </div>
                         </div>
-                        <div class="summary-item">
-                            <span class="label">Average</span>
-                            <span id="avgScore" class="value">0.00</span>
+                        <div class="actions">
+                            <button id="startBtn" class="primary"><span id="playLabel">Play</span></button>
+                            <button id="recordsBtn" class="secondary">
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                    <path d="M6 3H18V9C18 18 6 18 6 9ZM6 5H2Q2 11 7 11M18 5H22Q22 11 17 11M12 16V21M7 21H17"/>
+                                </svg>Top 10 records
+                            </button>
                         </div>
-                        <div class="summary-item">
-                            <span class="label">Avg Delta</span>
-                            <span id="avgDelta" class="value delta-neutral">0.00</span>
+                        <div class="menu-footer">
+                            <span id="startPrompt"><kbd>Space</kbd> to play</span>
+                            <button id="resetStatsBtnOverlay" class="text-btn">Reset stats</button>
                         </div>
                     </div>
-                    <div id="leaderboardContainer" class="leaderboard-container hidden">
-                        <h2>TOP 10 RECORDS</h2>
+                    <div id="leaderboardContainer" class="hidden">
+                        <h2>Top 10 <span>records</span></h2>
                         <table id="leaderboardTable">
                             <thead>
-                                <tr>
-                                    <th>#</th>
-                                    <th>SCORE</th>
-                                    <th>TIME</th>
-                                    <th>DATE</th>
-                                </tr>
+                                <tr><th>#</th><th>Score</th><th>Time</th><th>Date</th></tr>
                             </thead>
                             <tbody id="leaderboardBody"></tbody>
                         </table>
+                        <p id="emptyRecords">Finish a game to set your first record.</p>
+                        <button id="backBtn" class="secondary">Back</button>
                     </div>
-                    <p id="startPrompt">Press Space to Start</p>
-                    <button id="startBtn">PLAY</button>
-                    <button id="resetStatsBtnOverlay" class="overlay-reset-btn">RESET STATS</button>
-                </div>
+                </section>
+                <section id="pauseScreen" class="overlay hidden" aria-label="Paused">
+                    <div id="pauseMenu">
+                        <div class="pause-symbol"></div>
+                        <h2>Paused</h2>
+                        <button id="resumeBtn" class="primary">Resume</button>
+                    </div>
+                    <strong id="countdown" aria-live="polite"></strong>
+                </section>
             </div>
         </div>
 
@@ -189,24 +215,24 @@
 
             <div id="splitZone" class="mobile-zone">
                 <div class="dpad">
-                    <button class="ctrl-btn" data-dir="left">
+                    <button class="ctrl-btn" data-dir="left" aria-label="Move left">
                         <svg class="btn-arrow" viewBox="0 0 24 24">
                             <polygon points="15,5 15,19 6,12" fill="#00ffcc" />
                         </svg>
                     </button>
                     <div class="dpad-vertical">
-                        <button class="ctrl-btn" data-dir="up">
+                        <button class="ctrl-btn" data-dir="up" aria-label="Move up">
                             <svg class="btn-arrow" viewBox="0 0 24 24">
                                 <polygon points="5,17 19,17 12,6" fill="#00ffcc" />
                             </svg>
                         </button>
-                        <button class="ctrl-btn" data-dir="down">
+                        <button class="ctrl-btn" data-dir="down" aria-label="Move down">
                             <svg class="btn-arrow" viewBox="0 0 24 24">
                                 <polygon points="5,7 19,7 12,18" fill="#00ffcc" />
                             </svg>
                         </button>
                     </div>
-                    <button class="ctrl-btn" data-dir="right">
+                    <button class="ctrl-btn" data-dir="right" aria-label="Move right">
                         <svg class="btn-arrow" viewBox="0 0 24 24">
                             <polygon points="9,5 9,19 18,12" fill="#00ffcc" />
                         </svg>
@@ -216,7 +242,7 @@
         </div>
     </div>
 
-    <script src="script.js?v=2.18.3"></script>
+    <script src="script.js?v=2.19.0"></script>
 </body>
 
 </html>
