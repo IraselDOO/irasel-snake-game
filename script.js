@@ -1,4 +1,4 @@
-const VERSION = "v2.19.1 NEON REACTOR";
+const VERSION = "v2.19.2 NEON REACTOR";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -341,7 +341,10 @@ function gameLoop() {
     } else {
         snake.pop();
     }
-    renderBoardBuffer();
+    // A visit becomes visible only after both head and neck have left the tile.
+    const oldNeck = prevSnake[1];
+    renderBoardTile(oldNeck.x, oldNeck.y);
+    if (willEat) renderBoardTile(head.x, head.y);
 }
 
 function drawAmbientDust(dt) {
@@ -677,81 +680,77 @@ function drawRoundedRect(x, y, w, h, r) {
 }
 
 function renderBoardBuffer() {
-    // 1. STATIC BACKGROUND
     boardCtx.fillStyle = COLOR_BOARD_BG;
     boardCtx.fillRect(0, 0, boardCanvas.width, boardCanvas.height);
-
-    const head = snake[0];
-
     for (let x = 0; x < GRID_W; x++) {
-        for (let y = 0; y < GRID_H; y++) {
-            const px = x * TILE_SIZE; const py = y * TILE_SIZE;
+        for (let y = 0; y < GRID_H; y++) renderBoardTile(x, y);
+    }
+}
 
-            // DELAY LOGIC: Keep tile convex under Head AND Neck to prevent visual "pop"
-            // The tile will only sink once the snake body (segment 2+) covers it.
-            let effectiveHitCount = gridState[x][y];
-            const neck = snake.length > 1 ? snake[1] : null;
-            if (((head && x === head.x && y === head.y) || (neck && x === neck.x && y === neck.y)) && effectiveHitCount > 0) {
-                effectiveHitCount--;
-            }
+function renderBoardTile(x, y) {
+    const px = x * TILE_SIZE;
+    const py = y * TILE_SIZE;
+    // Clear the one-pixel shadow below this tile, preserving the shadow above it.
+    boardCtx.fillStyle = COLOR_BOARD_BG;
+    boardCtx.fillRect(px, py + 1, TILE_SIZE, TILE_SIZE);
 
-            const hitCount = Math.min(10, effectiveHitCount);
-            const size = TILE_SIZE - 4;
-            const r = 4;
-            const center = px + TILE_SIZE / 2; const middle = py + TILE_SIZE / 2;
+    const [head, neck] = snake;
+    const pending = (x === head.x && y === head.y) || (x === neck.x && y === neck.y);
+    const hitCount = Math.max(0, gridState[x][y] - (pending ? 1 : 0));
+    const size = TILE_SIZE - 4;
+    const r = 4;
+    const center = px + TILE_SIZE / 2; const middle = py + TILE_SIZE / 2;
 
-            if (hitCount === 0) {
-                // Convex Cell (Raised) - Enhanced
-                const d = 3;
-                // Side Shadow (Volume)
-                boardCtx.fillStyle = '#071520';
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 2 + d, size, size, r); boardCtx.fill();
+    if (hitCount === 0) {
+        // Convex Cell (Raised) - Enhanced
+        const d = 3;
+        // Side Shadow (Volume)
+        boardCtx.fillStyle = '#071520';
+        drawRoundedRectInCtx(boardCtx, px + 2, py + 2 + d, size, size, r); boardCtx.fill();
 
-                // Top Face Gradient
-                const grad = boardCtx.createLinearGradient(px, py, px + size, py + size);
-                grad.addColorStop(0, '#18364a');
-                grad.addColorStop(1, '#0c202f');
-                boardCtx.fillStyle = grad;
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, r); boardCtx.fill();
+        // Top Face Gradient
+        const grad = boardCtx.createLinearGradient(px, py, px + size, py + size);
+        grad.addColorStop(0, '#18364a');
+        grad.addColorStop(1, '#0c202f');
+        boardCtx.fillStyle = grad;
+        drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, r); boardCtx.fill();
 
-                // Top Edge Highlight (Soft Glint)
-                boardCtx.fillStyle = 'rgba(129, 224, 244, 0.08)';
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, 2, 1); boardCtx.fill();
-            } else {
-                // Concave Cell (Sunken) - Enhanced
-                const brightness = Math.max(5, 13 - hitCount);
+        // Top Edge Highlight (Soft Glint)
+        boardCtx.fillStyle = 'rgba(129, 224, 244, 0.08)';
+        drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, 2, 1); boardCtx.fill();
+    } else {
+        // Concave Cell (Sunken) - Enhanced
+        const brightness = Math.max(5, 13 - hitCount); // Darkens through the eighth visit.
 
-                // 1. Wall/Shadow (Darkest)
-                boardCtx.fillStyle = '#020205';
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, r); boardCtx.fill();
+        // 1. Wall/Shadow (Darkest)
+        boardCtx.fillStyle = '#020205';
+        drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, r); boardCtx.fill();
 
-                // 2. Floor with Inner Shadow Gradient
-                const floorGrad = boardCtx.createLinearGradient(px, py, px, py + size);
-                floorGrad.addColorStop(0, `hsl(204, 47%, ${brightness * 0.4}%)`); // Deep shadow at top
-                floorGrad.addColorStop(1, `hsl(204, 47%, ${brightness}%)`);       // Liter at bottom
-                boardCtx.fillStyle = floorGrad;
-                drawRoundedRectInCtx(boardCtx, px + 2, py + 5, size, size - 3, r); boardCtx.fill();
+        // 2. Floor with Inner Shadow Gradient
+        const floorGrad = boardCtx.createLinearGradient(px, py, px, py + size);
+        floorGrad.addColorStop(0, `hsl(204, 47%, ${brightness * 0.4}%)`); // Deep shadow at top
+        floorGrad.addColorStop(1, `hsl(204, 47%, ${brightness}%)`);       // Lighter at bottom
+        boardCtx.fillStyle = floorGrad;
+        drawRoundedRectInCtx(boardCtx, px + 2, py + 5, size, size - 3, r); boardCtx.fill();
 
-                // 3. Rim Highlight (Crisp "Step" Edge)
-                boardCtx.fillStyle = `hsl(200, 40%, ${20 + brightness}%)`;
-                boardCtx.fillRect(px + 4, py + size, size - 4, 1.5);
-            }
+        // 3. Rim Highlight (Crisp "Step" Edge)
+        boardCtx.fillStyle = `hsl(200, 40%, ${20 + brightness}%)`;
+        boardCtx.fillRect(px + 4, py + size, size - 4, 1.5);
+    }
 
-            if (scarState[x][y]) {
-                boardCtx.save();
-                boardCtx.strokeStyle = COLOR_SCAR_MARK;
-                boardCtx.lineWidth = 1.3;
-                const dSz = 3.5;
-                boardCtx.beginPath();
-                boardCtx.moveTo(center, middle - dSz);
-                boardCtx.lineTo(center + dSz, middle);
-                boardCtx.lineTo(center, middle + dSz);
-                boardCtx.lineTo(center - dSz, middle);
-                boardCtx.closePath();
-                boardCtx.stroke();
-                boardCtx.restore();
-            }
-        }
+    if (scarState[x][y]) {
+        boardCtx.save();
+        boardCtx.strokeStyle = COLOR_SCAR_MARK;
+        boardCtx.lineWidth = 1.3;
+        const dSz = 3.5;
+        boardCtx.beginPath();
+        boardCtx.moveTo(center, middle - dSz);
+        boardCtx.lineTo(center + dSz, middle);
+        boardCtx.lineTo(center, middle + dSz);
+        boardCtx.lineTo(center - dSz, middle);
+        boardCtx.closePath();
+        boardCtx.stroke();
+        boardCtx.restore();
     }
 }
 
@@ -1105,31 +1104,35 @@ function initMobileControls() {
         const dir = btn.dataset.dir[0].toUpperCase() + btn.dataset.dir.slice(1);
         btn.addEventListener('pointerdown', e => {
             e.preventDefault();
+            handleInput(dir, 'button');
             btn.setPointerCapture(e.pointerId);
             btn.classList.add('pressed');
-            handleInput(dir);
         });
         // Pointer capture ends on release or cancellation, even outside the key.
         btn.addEventListener('lostpointercapture', () => btn.classList.remove('pressed'));
         btn.addEventListener('click', e => {
-            if (e.detail === 0) handleInput(dir);
+            if (e.detail === 0 && !e.pointerType) handleInput(dir, 'button');
         });
     });
 }
 
-function handleInput(dirStr) {
+function handleInput(dirStr, source = controlScheme) {
     if (gameState !== STATE_PLAYING || isPaused) return;
     const last = inputQueue.at(-1) || direction;
     const next = {
         Up: { x: 0, y: -1 }, Down: { x: 0, y: 1 },
         Left: { x: -1, y: 0 }, Right: { x: 1, y: 0 }
     }[dirStr];
-    if (last.x * next.x + last.y * next.y !== 0) return; // Only perpendicular turns are valid.
-    inputQueue.push(next);
-    if (inputQueue.length > 5) inputQueue.shift();
-    if (controlScheme !== 'keyboard') {
-        audio.playClick();
+    const canTurn = last.x * next.x + last.y * next.y === 0;
+    if (canTurn) {
+        inputQueue.push(next);
+        if (inputQueue.length > 5) inputQueue.shift();
+    }
+
+    // Buttons acknowledge contact. Continuous gestures only acknowledge new turns.
+    if (source === 'button' || (canTurn && source !== 'keyboard')) {
         navigator.vibrate?.(10);
+        audio.playClick();
     }
 }
 
