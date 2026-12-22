@@ -854,40 +854,89 @@ h1, h1 span {
     }
 
     .ctrl-btn {
+        --edge: 0deg;
+        --key-light: #00ffcc;
         width: 100%;
         height: 8svh;
-        border-radius: 12px;
+        position: relative;
+        display: grid;
+        place-items: center;
+        overflow: hidden;
         touch-action: none;
         user-select: none;
-        border: 1px solid #3ec4b89e;
-        background: linear-gradient(165deg, #10363e, #0a202d 52%, #07141e);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        box-shadow: inset 0 1px #75ffe538, inset 0 -4px #03121b;
-        position: relative;
-        overflow: hidden;
-        transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.08s ease;
+        -webkit-tap-highlight-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 15px;
+        color: var(--key-light);
+        background:
+            radial-gradient(ellipse at center, #0a414957, transparent 70%) padding-box,
+            linear-gradient(160deg, #14313e, #0b1c2a 54%, #06121e) padding-box,
+            linear-gradient(var(--edge), #0d373f, #2f6470 64%, #55dfc8) border-box;
+        box-shadow: inset 0 1px #d3fffa21, inset 0 -4px #020c16b3, 0 5px 10px #0008;
     }
 
-    .ctrl-btn:active {
-        transform: scale(0.95);
-        background: var(--accent-color);
-        box-shadow: 0 0 25px var(--accent-color);
+    .ctrl-btn[data-dir="right"] { --edge: 90deg; }
+    .ctrl-btn[data-dir="down"] { --edge: 180deg; }
+    .ctrl-btn[data-dir="left"] { --edge: 270deg; }
+
+    .ctrl-btn::before, .ctrl-btn::after {
+        content: '';
+        position: absolute;
+        pointer-events: none;
     }
+
+    .ctrl-btn::before {
+        inset: 0;
+        background: linear-gradient(var(--edge), #00ffc405 48%, #00ffc424);
+        box-shadow: inset 0 0 0 1px #7effeb12;
+        border-radius: inherit;
+        transition: opacity .16s ease-out;
+        opacity: .75;
+    }
+
+    .ctrl-btn::after {
+        width: 32%;
+        height: 3px;
+        border-radius: 3px;
+        background: currentColor;
+        box-shadow: 0 0 6px var(--key-light), 0 0 16px #00ffcc99;
+    }
+
+    .dpad > .ctrl-btn::after {
+        width: 3px;
+        height: 32%;
+    }
+
+    .ctrl-btn[data-dir="up"]::after { top: 2px; }
+    .ctrl-btn[data-dir="right"]::after { right: 2px; }
+    .ctrl-btn[data-dir="down"]::after { bottom: 2px; }
+    .ctrl-btn[data-dir="left"]::after { left: 2px; }
 
     .btn-arrow {
-        width: 28px;
-        height: 28px;
-        filter: drop-shadow(0 0 6px rgba(0, 255, 204, 0.7));
+        width: clamp(30px, 4.6svh, 44px);
+        aspect-ratio: 1;
+        pointer-events: none;
+        transform: rotate(var(--edge));
+        fill: currentColor;
+        filter: drop-shadow(0 0 5px #00ffc480);
     }
 
-    .btn-arrow polygon {
-        fill: #00ffcc;
+    .btn-arrow path + path { opacity: .44; }
+
+    .ctrl-btn:is(:active, .pressed) {
+        color: #eafffa;
+        border-color: var(--key-light);
+        box-shadow: inset 0 0 20px #00ffcc77, 0 0 14px #00ffcc44;
     }
 
-    .ctrl-btn:active polygon {
-        fill: #000;
+    .ctrl-btn:is(:active, .pressed)::before {
+        opacity: 1;
+        background: linear-gradient(var(--edge), #007a7833, #00ffcc88);
+        transition: none;
+    }
+
+    .ctrl-btn:is(:active, .pressed) .btn-arrow {
+        transform: rotate(var(--edge)) translateY(-2px);
     }
 
     .mobile-controls-container, canvas#gameCanvas { touch-action: none; }

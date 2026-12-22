@@ -1,4 +1,4 @@
-const VERSION = "v2.19.0 NEON REACTOR";
+const VERSION = "v2.19.1 NEON REACTOR";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -1105,8 +1105,12 @@ function initMobileControls() {
         const dir = btn.dataset.dir[0].toUpperCase() + btn.dataset.dir.slice(1);
         btn.addEventListener('pointerdown', e => {
             e.preventDefault();
+            btn.setPointerCapture(e.pointerId);
+            btn.classList.add('pressed');
             handleInput(dir);
         });
+        // Pointer capture ends on release or cancellation, even outside the key.
+        btn.addEventListener('lostpointercapture', () => btn.classList.remove('pressed'));
         btn.addEventListener('click', e => {
             if (e.detail === 0) handleInput(dir);
         });
