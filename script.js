@@ -1,4 +1,4 @@
-const VERSION = "v2.19.2 NEON REACTOR";
+const VERSION = "v2.19.3 NEON REACTOR";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -107,6 +107,8 @@ let moveProgress = 0;
 let prevSnake = [];
 let lastFoodTime = 0; // Active play time, excluding pause and countdown
 let isDarknessActive = false;
+const DARKNESS_DURATION = 10000;
+const DARKNESS_WARNING = 2500;
 let darknessTimer = 0;
 let goldenFoodTimer = 0; // Lifespan of golden apple
 let currentGoldenChance = 0.05; // Base 5%
@@ -125,20 +127,25 @@ class AudioSystem {
         const baseFreq = 880 - (t - 1) * (660 / 9);
         this.osc(baseFreq, 'triangle', 0.15, baseFreq * 2);
     }
+    playDarknessTick(timeLeft) {
+        const progress = 1 - timeLeft / DARKNESS_DURATION;
+        const pitch = 440 * 2 ** (1.5 * progress);
+        this.osc(pitch, 'sine', 0.085, pitch, 0.05);
+    }
     playGameOver() { this.osc(220, 'sawtooth', 0.5, 50); }
     playClick() { this.osc(1200, 'sine', 0.04, 800); } // Short futuristic click
     playMinuteMilestone() {
         this.osc(523.25, 'sine', 0.15, 659.25);
         setTimeout(() => this.osc(659.25, 'triangle', 0.35, 1046.5), 120);
     }
-    osc(freq, type, duration, endFreq) {
+    osc(freq, type, duration, endFreq, volume = 0.1) {
         if (this.ctx.state === 'suspended') this.ctx.resume();
         const osc = this.ctx.createOscillator();
         const gain = this.ctx.createGain();
         osc.type = type;
         osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
         osc.frequency.exponentialRampToValueAtTime(endFreq || freq, this.ctx.currentTime + duration);
-        gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+        gain.gain.setValueAtTime(volume, this.ctx.currentTime);
         gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
         osc.connect(gain); gain.connect(this.ctx.destination);
         osc.start(); osc.stop(this.ctx.currentTime + duration);
@@ -332,7 +339,7 @@ function gameLoop() {
         score += reward; foodsEaten++; goldenFood = null; updateStatsUI(score);
         head.hasFood = true; scarState[head.x][head.y] = true;
         isDarknessActive = true;
-        darknessTimer = 10000;
+        darknessTimer = DARKNESS_DURATION;
         shakeIntensity = 25;
         audio.playEat(2);
         spawnParticles(head.x, head.y, 45);
@@ -394,9 +401,16 @@ function renderLoop(currentTime) {
         shakeIntensity *= Math.pow(0.9, dt / 16.67);
     }
     if (borderFlashTimer > 0) borderFlashTimer -= (0.05 * dt / 16.67);
-    if (isDarknessActive) {
-        darknessTimer -= dt;
-        if (darknessTimer <= 0) isDarknessActive = false;
+    if (isDarknessActive && gameState === STATE_PLAYING) {
+        const previous = darknessTimer;
+        darknessTimer = Math.max(0, previous - dt);
+        const interval = darknessTimer <= DARKNESS_WARNING ? 500 : 1000;
+        // Cross each countdown boundary once, using game time so pause freezes the sound.
+        if (darknessTimer === 0) {
+            isDarknessActive = false;
+        } else if (Math.ceil(previous / interval) !== Math.ceil(darknessTimer / interval)) {
+            audio.playDarknessTick(darknessTimer);
+        }
     }
 
     if (goldenFood) {
@@ -440,18 +454,6 @@ function renderLoop(currentTime) {
 
         // Always draw snake in darkness so user knows where they are
         drawSnake(currentTime, dt);
-
-        // Draw Darkness remaining timer ring around snake head
-        const darkProgress = Math.max(0, darknessTimer / 10000);
-        ctx.save();
-        ctx.strokeStyle = darkProgress < 0.25 ? '#ff5b7d' : '#ffd700';
-        ctx.lineWidth = 3;
-        ctx.shadowColor = ctx.strokeStyle;
-        ctx.shadowBlur = 10;
-        ctx.beginPath();
-        ctx.arc(headPos.x, headPos.y, TILE_SIZE * 0.9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * darkProgress);
-        ctx.stroke();
-        ctx.restore();
     } else {
         // REGULAR DRAWING
         ctx.drawImage(boardCanvas, 0, 0);
@@ -491,6 +493,17 @@ function renderLoop(currentTime) {
     renderMinuteBanner(dt);
     ctx.restore();
     ctx.filter = 'none';
+
+    // Draw outside the shake transform so the timer stays on the board edge.
+    if (isDarknessActive && gameState === STATE_PLAYING) {
+        const width = canvas.width * darknessTimer / DARKNESS_DURATION;
+        ctx.save();
+        ctx.fillStyle = '#362c1b';
+        ctx.fillRect(0, 0, canvas.width, 5);
+        ctx.fillStyle = darknessTimer <= DARKNESS_WARNING ? '#ff5b7d' : '#ffda60';
+        ctx.fillRect((canvas.width - width) / 2, 0, width, 5);
+        ctx.restore();
+    }
 }
 
 function drawSnake(currentTime, dt) {
@@ -720,7 +733,7 @@ function renderBoardTile(x, y) {
         drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, 2, 1); boardCtx.fill();
     } else {
         // Concave Cell (Sunken) - Enhanced
-        const brightness = Math.max(5, 13 - hitCount); // Darkens through the eighth visit.
+        const brightness = Math.max(2, 18 - 2 * hitCount); // Darkens through the eighth visit.
 
         // 1. Wall/Shadow (Darkest)
         boardCtx.fillStyle = '#020205';
@@ -734,7 +747,7 @@ function renderBoardTile(x, y) {
         drawRoundedRectInCtx(boardCtx, px + 2, py + 5, size, size - 3, r); boardCtx.fill();
 
         // 3. Rim Highlight (Crisp "Step" Edge)
-        boardCtx.fillStyle = `hsl(200, 40%, ${20 + brightness}%)`;
+        boardCtx.fillStyle = `hsl(200, 40%, ${5 + 2 * brightness}%)`;
         boardCtx.fillRect(px + 4, py + size, size - 4, 1.5);
     }
 
