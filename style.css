@@ -224,6 +224,32 @@ button:focus-visible, select:focus-visible {
     user-select: none;
 }
 
+#skipMap {
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: #dffefa;
+}
+
+#skipMap span {
+    position: absolute;
+    bottom: 8px;
+    right: 8px;
+    padding: 5px 9px;
+    background: #04141fdf;
+    border-radius: 5px;
+    font: bold 12px 'Trebuchet MS', sans-serif;
+    letter-spacing: .05em;
+    animation: map-hint 1.9s forwards;
+}
+
+@keyframes map-hint {
+    0%, 75% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
 #startScreen {
     background:
         radial-gradient(ellipse at 50% 31%, #00565c77, transparent 51%),

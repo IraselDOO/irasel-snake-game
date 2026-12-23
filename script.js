@@ -1,4 +1,4 @@
-const VERSION = "v2.20.1 PERFORMANCE DNA";
+const VERSION = "v2.22.0 CHROMA TRACE";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -25,6 +25,7 @@ const elements = {
     efficiency: document.getElementById('efficiency'),
     duration: document.getElementById('sessionTime'),
     version: document.querySelectorAll('.version-overlay'),
+    skipMap: document.getElementById('skipMap'),
     startScreen: document.getElementById('startScreen'),
     startBtn: document.getElementById('startBtn'),
     splitZone: document.getElementById('splitZone'),
@@ -80,7 +81,10 @@ const STORAGE_KEY_HISTORY = 'snakeScoreHistory';
 let scoreHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || '[]');
 let scoreTotal = scoreHistory.reduce((total, entry) => total + Number(entry.score), 0);
 let resumeTimer = null;
-let resultTimer = null;
+const DEATH_MS = 1100;
+const MAP_MS = 2500;
+const route = [];
+let recap = null;
 let scoreFrame = null;
 let sessionElapsedMs = 0;
 let lastMinuteReached = 0;
@@ -96,6 +100,9 @@ let scarState = [];
 let snakeHue = 160;
 let foodHue = 340;
 
+const boardWaves = [];
+const waveDuration = 480;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let particles = [];
 let ambientParticles = [];
 let floatingTexts = [];
@@ -181,7 +188,7 @@ function init() {
 function updateGridDimensions() {
     const isMobile = window.innerWidth <= 950;
     // Preserve the current board if the window crosses the layout breakpoint mid-game.
-    if (gameState === STATE_PLAYING || GRID_W === (isMobile ? 18 : 24)) return;
+    if (gameState === STATE_PLAYING || recap || GRID_W === (isMobile ? 18 : 24)) return;
 
     if (isMobile) {
         GRID_W = 18;
@@ -236,7 +243,8 @@ function initGridState() {
 function startGame() {
     if (gameState === STATE_PLAYING) return;
     try {
-        clearTimeout(resultTimer);
+        recap = null;
+        elements.skipMap.classList.add('hidden');
         cancelAnimationFrame(scoreFrame);
         updateGridDimensions();
         elements.resetBestBtn.disabled = true;
@@ -246,6 +254,7 @@ function startGame() {
         direction = { x: 0, y: -1 };
         inputQueue = [];
         particles = [];
+        boardWaves.length = 0;
         floatingTexts = [];
         shakeIntensity = 0;
         isDarknessActive = false;
@@ -257,7 +266,10 @@ function startGame() {
         goldenFood = null;
         snakeHue = 160; foodHue = (snakeHue + 180) % 360;
         borderFlashTimer = 0;
+        route.length = 0;
+
         initGridState();
+        for (let i = snake.length - 1; i >= 0; i--) recordVisit(snake[i]);
         renderBoardBuffer();
 
         elements.startScreen.classList.add('hidden');
@@ -275,6 +287,10 @@ function startGame() {
     }
 }
 
+function recordVisit({ x, y }, crystal = false) {
+    route.push({ x, y, hue: snakeHue, crystal: crystal || scarState[x][y] });
+}
+
 function gameLoop() {
     if (gameState !== STATE_PLAYING || isPaused) return;
 
@@ -287,11 +303,11 @@ function gameLoop() {
 
     const head = { x: snake[0].x + direction.x, y: snake[0].y + direction.y };
 
-    if (head.x < 0 || head.x >= GRID_W || head.y < 0 || head.y >= GRID_H) { gameOver(); return; }
+    if (head.x < 0 || head.x >= GRID_W || head.y < 0 || head.y >= GRID_H) { gameOver(head); return; }
     const willEat = (head.x === food.x && head.y === food.y) || (goldenFood && head.x === goldenFood.x && head.y === goldenFood.y);
     const bodyLimit = willEat ? snake.length : snake.length - 1;
     for (let i = 0; i < bodyLimit; i++) {
-        if (head.x === snake[i].x && head.y === snake[i].y) { gameOver(); return; }
+        if (head.x === snake[i].x && head.y === snake[i].y) { gameOver(head); return; }
     }
 
     gridState[head.x][head.y]++;
@@ -312,7 +328,11 @@ function gameLoop() {
 
         score += reward;
         foodsEaten++;
-        if (!spawnFood()) { gameOver(); return; }
+        if (!spawnFood()) {
+            recordVisit(head, true);
+            gameOver();
+            return;
+        }
         updateStatsUI(score);
 
         if (wasDarkness) {
@@ -348,10 +368,17 @@ function gameLoop() {
     } else {
         snake.pop();
     }
+    // The pickup step is drawn in the new hue, including the head.
+    recordVisit(head, !!willEat);
     // A visit becomes visible only after both head and neck have left the tile.
     const oldNeck = prevSnake[1];
     renderBoardTile(oldNeck.x, oldNeck.y);
-    if (willEat) renderBoardTile(head.x, head.y);
+    if (willEat) {
+        renderBoardTile(head.x, head.y);
+        if (!reducedMotion.matches) {
+            boardWaves.push({ x: head.x, y: head.y, start: sessionElapsedMs, golden: isDarknessActive });
+        }
+    }
 }
 
 function drawAmbientDust(dt) {
@@ -377,6 +404,10 @@ function renderLoop(currentTime) {
     if (isPaused) return;
     drawAmbientDust(dt);
     if (!elements.startScreen.classList.contains('hidden')) return;
+    if (recap && currentTime >= recap.start) {
+        renderRouteMap(currentTime - recap.start);
+        return;
+    }
 
     if (gameState === STATE_PLAYING) {
         sessionElapsedMs += dt;
@@ -442,8 +473,7 @@ function renderLoop(currentTime) {
         ctx.closePath();
         ctx.clip();
 
-        ctx.drawImage(boardCanvas, 0, 0);
-        drawBoardBorder();
+        drawBoardSurface();
 
         if (gameState !== STATE_START) {
             const foodColors = getThemeColors(foodHue);
@@ -456,8 +486,7 @@ function renderLoop(currentTime) {
         drawSnake(currentTime, dt);
     } else {
         // REGULAR DRAWING
-        ctx.drawImage(boardCanvas, 0, 0);
-        drawBoardBorder();
+        drawBoardSurface();
 
         if (gameState !== STATE_START) {
             const foodColors = getThemeColors(foodHue);
@@ -590,6 +619,13 @@ function drawCrystal3D(gx, gy, colors, pulse) {
     const radius = TILE_SIZE * 0.44 * pulse;
     ctx.save();
     ctx.translate(cx, cy);
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, TILE_SIZE * 1.55);
+    halo.addColorStop(0, colors.glow);
+    halo.addColorStop(1, 'transparent');
+    ctx.globalAlpha = 0.28 * pulse;
+    ctx.fillStyle = halo;
+    ctx.fillRect(-2 * TILE_SIZE, -2 * TILE_SIZE, 4 * TILE_SIZE, 4 * TILE_SIZE);
+    ctx.globalAlpha = 1;
     ctx.scale(radius * 0.83, radius);
     ctx.fillStyle = colors.top;
     ctx.shadowColor = colors.glow;
@@ -773,6 +809,40 @@ function drawRoundedRectInCtx(c, x, y, w, h, r) {
     c.closePath();
 }
 
+// Draw on the live canvas, inside the flashlight clip, without changing the cached trail.
+function drawBoardSurface() {
+    ctx.drawImage(boardCanvas, 0, 0);
+    if (boardWaves.length && gameState === STATE_PLAYING) {
+        ctx.save();
+        ctx.lineWidth = 1.65;
+        for (let i = boardWaves.length - 1; i >= 0; i--) {
+            const wave = boardWaves[i];
+            const progress = (sessionElapsedMs - wave.start) / waveDuration;
+            if (progress >= 1 || reducedMotion.matches) {
+                boardWaves.splice(i, 1);
+                continue;
+            }
+            const radius = progress * 5.75;
+            const reach = Math.ceil(radius);
+            ctx.strokeStyle = ctx.fillStyle = wave.golden ? '#ffda60' : '#48ffda';
+            for (let x = Math.max(0, wave.x - reach); x <= Math.min(GRID_W - 1, wave.x + reach); x++) {
+                for (let y = Math.max(0, wave.y - reach); y <= Math.min(GRID_H - 1, wave.y + reach); y++) {
+                    const distance = Math.hypot(x - wave.x, y - wave.y);
+                    const level = 1 - Math.abs(distance - radius);
+                    if (level <= 0) continue;
+                    drawRoundedRect(x * TILE_SIZE + 2, y * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4, 4);
+                    ctx.globalAlpha = level * (1 - progress);
+                    ctx.stroke();
+                    ctx.globalAlpha *= 0.22;
+                    ctx.fill();
+                }
+            }
+        }
+        ctx.restore();
+    }
+    drawBoardBorder();
+}
+
 function drawBoardBorder() {
     ctx.strokeStyle = (borderFlashTimer > 0) ? `hsl(${borderFlashHue}, 100%, 60%)` : COLOR_BORDER;
     ctx.lineWidth = (borderFlashTimer > 0) ? 6 : 2;
@@ -947,7 +1017,7 @@ function showHome() {
     showRecords(false);
 }
 
-function gameOver() {
+function gameOver(impact = snake[0]) {
     if (gameState !== STATE_PLAYING || isPaused) return;
     gameState = STATE_DEAD;
     audio.playGameOver();
@@ -983,11 +1053,110 @@ function gameOver() {
     showPerformance(profile, score);
     elements.playLabel.textContent = 'Play again';
 
-    resultTimer = setTimeout(() => {
-        elements.startScreen.classList.remove('hidden');
-        elements.resetBestBtn.disabled = false;
-        animateScore(entry.score, profile?.percentile ?? 0);
-    }, 1100);
+    const modes = ['fade', 'replay', 'wave'];
+    recap = {
+        start: performance.now() + DEATH_MS,
+        mode: modes[Math.floor(Math.random() * modes.length)],
+        impact, percentile: profile?.percentile ?? 0, points: entry.score,
+        cursor: 0, visits: null
+    };
+}
+
+function showResults() {
+    if (!recap) return;
+    const { points, percentile } = recap;
+    recap = null;
+    elements.skipMap.classList.add('hidden');
+    elements.startScreen.classList.remove('hidden');
+    elements.resetBestBtn.disabled = false;
+    animateScore(points, percentile);
+}
+
+function prepareRouteMap() {
+    elements.skipMap.classList.remove('hidden');
+    if (reducedMotion.matches) recap.mode = 'still';
+    if (recap.mode === 'replay') {
+        recap.visits = route;
+    } else {
+        // Collapse revisits for simultaneous reveals, keeping the final hue.
+        const cells = new Map();
+        for (const visit of route) {
+            const id = visit.y * GRID_W + visit.x;
+            cells.set(id, { ...visit });
+        }
+        recap.visits = [...cells.values()];
+        if (recap.mode === 'wave') {
+            const { x, y } = recap.impact;
+            for (const cell of recap.visits) cell.distance = Math.hypot(cell.x - x, cell.y - y);
+            recap.visits.sort((a, b) => a.distance - b.distance);
+            recap.radius = recap.visits.at(-1).distance;
+        }
+    }
+    // The gameplay buffer is no longer needed. Paint each reveal into it just once.
+    boardCtx.fillStyle = 'rgba(0, 6, 14, 0.6)';
+    boardCtx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function paintVisit({ x, y, hue, crystal }) {
+    const px = x * TILE_SIZE, py = y * TILE_SIZE, size = TILE_SIZE - 4;
+    boardCtx.fillStyle = COLOR_BOARD_BG;
+    boardCtx.fillRect(px, py, TILE_SIZE, TILE_SIZE);
+    const face = boardCtx.createLinearGradient(px, py, px + size, py + size);
+    face.addColorStop(0, `hsl(${hue}, 92%, 63%)`);
+    face.addColorStop(1, `hsl(${hue}, 94%, 34%)`);
+    boardCtx.fillStyle = face;
+    drawRoundedRectInCtx(boardCtx, px + 2, py + 2, size, size, 4);
+    boardCtx.fill();
+    boardCtx.fillStyle = 'rgba(255,255,255,0.28)';
+    boardCtx.fillRect(px + 6, py + 3, size - 8, 1.5);
+    if (!crystal) return;
+    boardCtx.save();
+    boardCtx.translate(px + TILE_SIZE / 2, py + TILE_SIZE / 2);
+    boardCtx.rotate(Math.PI / 4);
+    boardCtx.strokeStyle = '#072234';
+    boardCtx.lineWidth = 3;
+    boardCtx.strokeRect(-4, -4, 8, 8);
+    boardCtx.shadowColor = '#ffffff';
+    boardCtx.shadowBlur = 5;
+    boardCtx.fillStyle = '#ffffff';
+    boardCtx.fillRect(-4, -4, 8, 8);
+    boardCtx.restore();
+}
+
+function renderRouteMap(elapsed) {
+    if (elapsed >= MAP_MS) return showResults();
+    if (!recap.visits) prepareRouteMap();
+    const { mode, visits, impact } = recap;
+    const progress = Math.min(1, elapsed / 1900);
+    const radius = mode === 'wave' ? recap.radius * progress : 0;
+    const count = mode === 'replay' ? Math.ceil(progress * visits.length) : visits.length;
+    while (recap.cursor < count) {
+        const cell = visits[recap.cursor];
+        if (mode === 'wave' && cell.distance > radius) break;
+        paintVisit(cell);
+        recap.cursor++;
+    }
+
+    ctx.save();
+    ctx.fillStyle = COLOR_BOARD_BG;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (mode === 'fade') ctx.globalAlpha = 1 - (1 - Math.min(1, elapsed / 1400)) ** 2;
+    ctx.drawImage(boardCanvas, 0, 0);
+    ctx.globalAlpha = 1;
+    if (mode === 'wave' && progress < 1) {
+        ctx.beginPath();
+        ctx.arc((impact.x + 0.5) * TILE_SIZE, (impact.y + 0.5) * TILE_SIZE, radius * TILE_SIZE, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(150, 255, 244, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+    } else if (mode === 'replay' && recap.cursor && progress < 1) {
+        const { x, y } = visits[recap.cursor - 1];
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        drawRoundedRect(x * TILE_SIZE + 1, y * TILE_SIZE + 1, TILE_SIZE - 2, TILE_SIZE - 2, 5);
+        ctx.stroke();
+    }
+    ctx.restore();
 }
 
 // Compare with completed games only. Ties share a rank but do not count as wins.
@@ -1301,6 +1470,11 @@ document.addEventListener('visibilitychange', () => {
 
 document.addEventListener('keydown', e => {
     if (e.target.matches('select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (recap && ['Escape', 'Space', 'Enter'].includes(e.code)) {
+        e.preventDefault();
+        if (!e.repeat) showResults();
+        return;
+    }
     if (e.code === 'Escape' && !elements.leaderboardContainer.classList.contains('hidden')) {
         showRecords(false);
         return;
@@ -1347,6 +1521,7 @@ elements.recordsBtn.addEventListener('click', () => showRecords(true));
 elements.backBtn.addEventListener('click', () => showRecords(false));
 elements.resetBestBtn.addEventListener('click', resetAllStats);
 elements.resetStatsBtnOverlay.addEventListener('click', resetAllStats);
+elements.skipMap.addEventListener('click', showResults);
 elements.startBtn.addEventListener('click', startGame);
 init();
 
