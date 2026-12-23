@@ -1,4 +1,4 @@
-const VERSION = "v2.22.0 CHROMA TRACE";
+const VERSION = "v2.22.1 CHROMA TRACE";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -82,7 +82,6 @@ let scoreHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || '[]')
 let scoreTotal = scoreHistory.reduce((total, entry) => total + Number(entry.score), 0);
 let resumeTimer = null;
 const DEATH_MS = 1100;
-const MAP_MS = 2500;
 const route = [];
 let recap = null;
 let scoreFrame = null;
@@ -1124,10 +1123,11 @@ function paintVisit({ x, y, hue, crystal }) {
 }
 
 function renderRouteMap(elapsed) {
-    if (elapsed >= MAP_MS) return showResults();
+    if (recap.complete) return;
     if (!recap.visits) prepareRouteMap();
     const { mode, visits, impact } = recap;
-    const progress = Math.min(1, elapsed / 1900);
+    const duration = mode === 'fade' ? 1400 : 1900;
+    const progress = mode === 'still' ? 1 : Math.min(1, elapsed / duration);
     const radius = mode === 'wave' ? recap.radius * progress : 0;
     const count = mode === 'replay' ? Math.ceil(progress * visits.length) : visits.length;
     while (recap.cursor < count) {
@@ -1140,7 +1140,7 @@ function renderRouteMap(elapsed) {
     ctx.save();
     ctx.fillStyle = COLOR_BOARD_BG;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    if (mode === 'fade') ctx.globalAlpha = 1 - (1 - Math.min(1, elapsed / 1400)) ** 2;
+    if (mode === 'fade') ctx.globalAlpha = 1 - (1 - progress) ** 2;
     ctx.drawImage(boardCanvas, 0, 0);
     ctx.globalAlpha = 1;
     if (mode === 'wave' && progress < 1) {
@@ -1157,6 +1157,7 @@ function renderRouteMap(elapsed) {
         ctx.stroke();
     }
     ctx.restore();
+    recap.complete = progress === 1;
 }
 
 // Compare with completed games only. Ties share a rank but do not count as wins.
