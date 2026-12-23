@@ -1062,7 +1062,6 @@ h1, h1 span {
         background: linear-gradient(var(--edge), #00ffc405 48%, #00ffc424);
         box-shadow: inset 0 0 0 1px #7effeb12;
         border-radius: inherit;
-        transition: opacity .16s ease-out;
         opacity: .75;
     }
 
@@ -1095,19 +1094,19 @@ h1, h1 span {
 
     .btn-arrow path + path { opacity: .44; }
 
-    .ctrl-btn:is(:active, .pressed) {
+    /* Touch browsers can keep :active set after release. Use pointer capture only. */
+    .ctrl-btn.pressed {
         color: #eafffa;
         border-color: var(--key-light);
         box-shadow: inset 0 0 20px #00ffcc77, 0 0 14px #00ffcc44;
     }
 
-    .ctrl-btn:is(:active, .pressed)::before {
+    .ctrl-btn.pressed::before {
         opacity: 1;
         background: linear-gradient(var(--edge), #007a7833, #00ffcc88);
-        transition: none;
     }
 
-    .ctrl-btn:is(:active, .pressed) .btn-arrow {
+    .ctrl-btn.pressed .btn-arrow {
         transform: rotate(var(--edge)) translateY(-2px);
     }
 

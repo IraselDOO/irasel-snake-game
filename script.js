@@ -1,4 +1,4 @@
-const VERSION = "v2.20.0 PERFORMANCE DNA";
+const VERSION = "v2.20.1 PERFORMANCE DNA";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
