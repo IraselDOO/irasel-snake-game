@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Neon Snake 3D Pro</title>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=2.19.3">
+    <link rel="stylesheet" href="style.css?v=2.20.0">
 
     <!-- PWA Setup -->
     <link rel="manifest" href="manifest.json">
@@ -158,11 +158,56 @@
                         </div>
                         <div id="statsSummary" class="scene hidden">
                             <h2 id="resultTitle">Game over</h2>
-                            <div class="score-dial">
-                                <span class="label">Last score</span>
-                                <strong id="lastScore">0</strong>
-                                <span id="rank"></span>
+                            <div class="performance">
+                                <div class="score-dial">
+                                    <svg viewBox="0 0 120 120" aria-hidden="true">
+                                        <circle cx="60" cy="60" r="53" />
+                                        <circle id="percentileArc" cx="60" cy="60" r="53" pathLength="100" />
+                                    </svg>
+                                    <span class="label">Score</span>
+                                    <strong id="lastScore">0</strong>
+                                </div>
+                                <div class="comparison">
+                                    <div id="comparisonText">Better than <strong id="percentile"></strong> of your past games</div>
+                                    <div id="firstGame" class="hidden">First game</div>
+                                    <span id="rank"></span>
+                                </div>
                             </div>
+                            <figure id="distribution">
+                                <figcaption>
+                                    <span>Score distribution</span>
+                                    <span id="priorAverage"></span>
+                                </figcaption>
+                                <div class="plot">
+                                    <svg viewBox="0 0 360 80" preserveAspectRatio="none" aria-hidden="true">
+                                        <defs>
+                                            <linearGradient id="areaTint" x2="0" y2="1">
+                                                <stop stop-color="#22f4c9" stop-opacity=".5"/>
+                                                <stop offset="1" stop-color="#00ffcc" stop-opacity=".04"/>
+                                            </linearGradient>
+                                            <clipPath id="belowScore">
+                                                <rect id="belowWidth" height="80"/>
+                                            </clipPath>
+                                        </defs>
+                                        <g class="terrain" fill="#174262" stroke="#59a7e5">
+                                            <path id="area" stroke="none"/>
+                                            <path id="ridge" fill="none"/>
+                                            <g clip-path="url(#belowScore)">
+                                                <use href="#area" fill="url(#areaTint)"/>
+                                                <use href="#ridge" stroke="#00ffcc"/>
+                                            </g>
+                                        </g>
+                                    </svg>
+                                    <div id="meanLine"></div>
+                                    <div id="scoreLine"></div>
+                                </div>
+                                <div class="axis">
+                                    <span>0</span>
+                                    <span id="rangeLabel"></span>
+                                    <span id="axisMax"></span>
+                                </div>
+                            </figure>
+                            <p id="historyHint" class="hidden">Your score distribution will appear after your next game.</p>
                             <div class="summary">
                                 <div><span class="label">Time</span><strong id="lastSessionTime">0s</strong></div>
                                 <div><span class="label">Average</span><strong id="avgScore">0.00</strong></div>
@@ -246,7 +291,7 @@
         </div>
     </div>
 
-    <script src="script.js?v=2.19.3"></script>
+    <script src="script.js?v=2.20.0"></script>
 </body>
 
 </html>

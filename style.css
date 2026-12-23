@@ -390,13 +390,14 @@ h1, h1 span {
 
 #statsSummary {
     --ring: var(--accent-color);
-    top: 10cqh;
-    height: 54cqh;
+    --profile-width: min(86%, 410px);
+    top: 8cqh;
+    height: 59cqh;
 }
 
 #resultTitle {
     letter-spacing: .06em;
-    font-size: min(7cqw, 5.6cqh);
+    font-size: min(7cqw, 5.1cqh);
     color: var(--ring);
     text-shadow: 0 0 22px color-mix(in srgb, var(--ring) 40%, transparent);
 }
@@ -410,57 +411,228 @@ h1, h1 span {
     35% { filter: drop-shadow(0 0 14px #ffbc42aa); }
 }
 
+.performance {
+    width: var(--profile-width);
+    height: 20cqh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: min(6cqw, 5cqh);
+}
+
 .score-dial {
-    width: min(57cqw, 30cqh);
+    width: min(37cqw, 20cqh);
     aspect-ratio: 1;
-    position: relative;
+    flex: none;
     display: grid;
     align-content: center;
     justify-items: center;
-    gap: 1cqh;
+    position: relative;
     border-radius: 50%;
     background: radial-gradient(circle, #0d2835, #06121e 70%);
-    box-shadow: 0 0 36px color-mix(in srgb, var(--ring) 12%, transparent);
+    box-shadow: 0 0 28px color-mix(in srgb, var(--ring) 14%, transparent);
 }
 
-.score-dial::before, .score-dial::after {
-    content: '';
+.score-dial svg, .score-dial::before {
     position: absolute;
-    border-radius: 50%;
-    pointer-events: none;
+    inset: 0;
+    width: 100%;
+    height: 100%;
 }
 
 .score-dial::before {
-    inset: 0;
-    border: 2px solid var(--ring);
-    clip-path: polygon(0 0,100% 0,100% 42%,0 42%,0 58%,100% 58%,100% 100%,0 100%);
+    content: '';
+    background: repeating-conic-gradient(var(--ring) 0deg 1deg, transparent 1deg 6deg);
+    mask-image: radial-gradient(closest-side, transparent 93%, #000 94% 99%, transparent);
+    opacity: .65;
 }
 
-.score-dial::after {
-    inset: -7px;
-    background: repeating-conic-gradient(var(--ring) 0deg 1deg, transparent 1deg 5deg);
-    mask-image: radial-gradient(closest-side, transparent 95%, #000 96%);
-    opacity: .5;
+.score-dial svg {
+    fill: none;
+    stroke: #1b3a47;
+    stroke-width: 3.5;
+    transform: rotate(-90deg);
+}
+
+#percentileArc {
+    stroke: var(--ring);
+    stroke-dasharray: 0 100;
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--ring) 60%, transparent));
+}
+
+.score-dial .label {
+    margin: 0;
+    font: 700 clamp(9px, 1.8cqh, 12px) 'Trebuchet MS', sans-serif;
+    letter-spacing: .14em;
 }
 
 #lastScore {
-    font-size: min(12cqw, 8.5cqh);
-    line-height: 1.15;
+    font-size: min(7.8cqw, 4.4cqh);
+    line-height: 1.3;
 }
 
 #lastScore.long-score {
-    font-size: min(9cqw, 6.3cqh);
+    font-size: min(6.3cqw, 3.5cqh);
 }
 
-#rank, .score-dial .label {
-    font: bold clamp(10px, 2.2cqh, 13px) 'Trebuchet MS', sans-serif;
-    letter-spacing: .1em;
+.comparison, #historyHint {
+    font: 600 clamp(11px, min(3.7cqw, 2.3cqh), 15px)/1.25 'Trebuchet MS', sans-serif;
+    color: #c1d7df;
+}
+
+.comparison {
+    text-align: left;
+    letter-spacing: .025em;
+    white-space: nowrap;
+}
+
+#percentile, #firstGame {
+    display: block;
+    color: var(--ring);
+    font: 700 min(9cqw, 5.5cqh)/1.2 'Orbitron', sans-serif;
+    text-shadow: 0 0 16px color-mix(in srgb, var(--ring) 30%, transparent);
+}
+
+#firstGame { font-size: min(5cqw, 3.5cqh); }
+
+#rank {
+    display: inline-block;
+    padding-top: 1cqh;
+    color: #f1fcff;
+    font: 700 min(3.2cqw, 2.1cqh) 'Orbitron', sans-serif;
+    letter-spacing: .05em;
     text-transform: uppercase;
+}
+
+#distribution {
+    width: var(--profile-width);
+    height: 18cqh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: 0;
+    font: 600 clamp(9px, min(2.9cqw, 1.9cqh), 12px)/1.2 'Trebuchet MS', sans-serif;
+    color: #a2becd;
+}
+
+#historyHint {
+    max-width: 72%;
     margin: 0;
 }
 
-#rank { color: var(--ring); }
-#statsSummary strong:not(#lastScore) { font-size: min(4.3cqw, 3.3cqh, 20px); }
+#distribution figcaption, .axis {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+
+#distribution figcaption {
+    text-transform: uppercase;
+    letter-spacing: .07em;
+}
+
+#priorAverage {
+    color: #f4d799;
+    display: flex;
+    align-items: center;
+    gap: .5em;
+}
+
+#priorAverage::before {
+    content: '';
+    width: 1.3em;
+    border-top: 1px dashed currentColor;
+}
+
+.plot {
+    height: 11cqh;
+    position: relative;
+    border-bottom: 1px solid #466279;
+    background:
+        linear-gradient(#75d8fa19 1px, transparent 1px) 0 0 / 100% 33.333%,
+        linear-gradient(90deg, #75d8fa12 1px, transparent 1px) 0 0 / 12.5% 100%;
+}
+
+.plot svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+.terrain {
+    transform-origin: center bottom;
+    animation: rise .55s ease-out both;
+}
+
+@keyframes rise { from { transform: scaleY(0); } }
+
+#ridge {
+    stroke-width: 2;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.stepped #ridge { stroke-width: 1.5; }
+
+#meanLine, #scoreLine {
+    position: absolute;
+    inset-block: 0;
+    pointer-events: none;
+}
+
+#meanLine { border-left: 1.5px dashed #f4d799; }
+
+#scoreLine {
+    width: 2px;
+    background: var(--ring);
+    box-shadow: 0 0 8px var(--ring);
+    transform: translateX(-50%);
+    animation: illuminate .25s .45s both;
+}
+
+@keyframes illuminate { from { opacity: 0; } }
+
+#scoreLine::before, #scoreLine::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: white;
+    box-shadow: 0 0 8px var(--ring);
+    position: absolute;
+    left: 50%;
+    top: var(--height);
+    transform: translate(-50%, -50%);
+}
+
+#scoreLine::after {
+    background: var(--ring);
+    animation: ping 1.8s ease-out infinite;
+}
+
+@keyframes ping {
+    from { opacity: .8; }
+    to { transform: translate(-50%, -50%) scale(2.6); opacity: 0; }
+}
+
+.axis {
+    position: relative;
+    font-variant-numeric: tabular-nums;
+}
+
+#rangeLabel {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    color: var(--ring);
+    font-size: 1.14em;
+    letter-spacing: .025em;
+}
+
+#statsSummary .summary { height: 8cqh; }
+#statsSummary .summary strong { font-size: min(4.3cqw, 3.3cqh, 20px); }
 
 .actions {
     top: 69cqh;

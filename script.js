@@ -1,4 +1,4 @@
-const VERSION = "v2.19.3 NEON REACTOR";
+const VERSION = "v2.20.0 PERFORMANCE DNA";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -969,8 +969,8 @@ function gameOver() {
     }
     // The live projection must use the history before this round is appended.
     const delta = updateStatsUI(score);
+    const profile = performanceProfile(scoreHistory, score);
     const entry = saveScore(score, formatDuration(sessionElapsedMs));
-    const rank = scoreHistory.reduce((place, other) => other.score > score ? place + 1 : place, 1);
 
     elements.intro.classList.add('hidden');
     elements.resetStatsBtnOverlay.classList.add('hidden');
@@ -980,23 +980,130 @@ function gameOver() {
     elements.lastSessionTime.textContent = entry.duration;
     elements.avgScore.textContent = getAverageScorePrecise().toFixed(2);
     applyDeltaIndicator(elements.avgDelta, delta);
-    elements.rank.textContent = '#' + rank + ' of ' + scoreHistory.length;
+    showPerformance(profile, score);
     elements.playLabel.textContent = 'Play again';
 
     resultTimer = setTimeout(() => {
         elements.startScreen.classList.remove('hidden');
         elements.resetBestBtn.disabled = false;
-        animateScore(entry.score);
+        animateScore(entry.score, profile?.percentile ?? 0);
     }, 1100);
 }
 
-function animateScore(points) {
+// Compare with completed games only. Ties share a rank but do not count as wins.
+function performanceProfile(history, points) {
+    if (!history.length) return null;
+    let lower = 0, rank = 1, sum = 0, max = points;
+    for (const entry of history) {
+        const value = Number(entry.score);
+        if (value < points) lower++;
+        if (value > points) rank++;
+        sum += value;
+        max = Math.max(max, value);
+    }
+
+    // Keep the buckets readable (10, 20, 25, 50, ...) and include the current score.
+    const target = Math.max(1, (max + 1) / 18);
+    const unit = 10 ** Math.floor(Math.log10(target));
+    const step = [1, 2, 2.5, 5, 10].map(n => n * unit).find(n => Number.isInteger(n) && n >= target);
+    const count = Math.max(2, Math.floor(max / step) + 1);
+    const bins = Array(count).fill(0);
+    for (const entry of history) bins[Math.floor(entry.score / step)]++;
+
+    const index = Math.floor(points / step);
+    return {
+        rank, bins, step, index, average: sum / history.length,
+        tied: history.length > lower + rank - 1,
+        percentile: lower / history.length,
+        share: bins[index] / history.length,
+        smooth: history.length >= 25 && bins.filter(Boolean).length > 2
+    };
+}
+
+function formatShare(fraction) {
+    if (fraction > 0 && fraction < 0.01) return '<1%';
+    if (fraction < 1 && fraction > 0.99) return '>99%';
+    return Math.round(fraction * 100) + '%';
+}
+
+// Use the harmonic mean on slopes and a flat tangent at peaks and valleys.
+// This preserves each bucket's frequency without overshooting the data.
+function distributionShape(bins, position, smooth) {
+    const width = 360 / bins.length;
+    const peak = Math.max(...bins);
+    const heights = bins.map(n => 80 - 70 * n / peak);
+    const slopes = heights.map((height, i) => {
+        if (i === 0 || i === heights.length - 1) return 0;
+        const left = height - heights[i - 1], right = heights[i + 1] - height;
+        return left * right > 0 ? 2 * left * right / (left + right) : 0;
+    });
+
+    let path = 'M0 ' + heights[0];
+    let markerY = heights[Math.floor(position)];
+    if (smooth) path += ' H' + width / 2;
+    for (let i = 1; i < bins.length; i++) {
+        const x = i * width;
+        if (!smooth) {
+            path += ` H${x} V${heights[i]}`;
+            continue;
+        }
+
+        const from = heights[i - 1], to = heights[i];
+        const a = from + slopes[i - 1] / 3, b = to - slopes[i] / 3;
+        path += ` C${x - width / 6} ${a} ${x + width / 6} ${b} ${x + width / 2} ${to}`;
+
+        // The control points split X into thirds, so t is linear in score.
+        const t = position - i + 0.5;
+        if (t >= 0 && t <= 1) {
+            const u = 1 - t;
+            markerY = u ** 3 * from + 3 * u * t * (u * a + t * b) + t ** 3 * to;
+        }
+    }
+    return { path: path + ' H360', markerY };
+}
+
+function showPerformance(profile, points) {
+    const byId = id => document.getElementById(id);
+    byId('comparisonText').classList.toggle('hidden', !profile);
+    byId('firstGame').classList.toggle('hidden', !!profile);
+    byId('distribution').classList.toggle('hidden', !profile);
+    byId('historyHint').classList.toggle('hidden', !!profile);
+    const rank = profile?.rank ?? 1;
+    elements.rank.textContent = (profile?.tied ? 'Tied #' : '#') + rank + ' of ' + scoreHistory.length;
+    if (!profile) return;
+
+    const { bins, step, index, percentile, share, average, smooth } = profile;
+    const max = bins.length * step - 1;
+    const fraction = (points + 0.5) / (max + 1);
+    const { path, markerY } = distributionShape(bins, fraction * bins.length, smooth);
+    byId('distribution').classList.toggle('stepped', !smooth);
+    byId('percentile').textContent = formatShare(percentile);
+    byId('axisMax').textContent = max;
+    byId('priorAverage').textContent = 'Prev avg ' + average.toFixed(2);
+    byId('area').setAttribute('d', path + ' V80 H0 Z');
+    byId('ridge').setAttribute('d', path);
+    byId('belowWidth').setAttribute('width', 360 * fraction);
+    byId('meanLine').style.left = (100 * (average + 0.5) / (max + 1)) + '%';
+    byId('scoreLine').style.left = (100 * fraction) + '%';
+    byId('scoreLine').style.setProperty('--height', (100 * markerY / 80) + '%');
+
+    const low = index * step;
+    const range = step === 1 ? String(low) : low + '\u2013' + (low + step - 1);
+    byId('rangeLabel').textContent = range + ' pts \u00b7 ' + formatShare(share) + ' of games';
+    byId('distribution').setAttribute('aria-label',
+        `Score ${points}. ${bins[index]} of ${scoreHistory.length - 1} past games scored ${range} points.`);
+}
+
+function animateScore(points, percentile) {
+    const arc = document.getElementById('percentileArc');
     elements.lastScore.classList.toggle('long-score', points >= 10000);
     const start = performance.now();
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     function tick(now) {
         const progress = reducedMotion ? 1 : Math.min(1, Math.max(0, (now - start) / 480));
-        elements.lastScore.textContent = Math.round(points * (1 - (1 - progress) ** 3));
+        const eased = 1 - (1 - progress) ** 3;
+        elements.lastScore.textContent = Math.round(points * eased);
+        arc.style.strokeDasharray = (100 * percentile * eased) + ' 100';
         if (progress < 1) scoreFrame = requestAnimationFrame(tick);
     }
     tick(start);
