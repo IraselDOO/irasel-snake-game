@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Neon Snake 3D Pro</title>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=2.22.1">
+    <link rel="stylesheet" href="style.css?v=2.23.0">
 
     <!-- PWA Setup -->
     <link rel="manifest" href="manifest.json">
@@ -225,11 +225,42 @@
                         </div>
                         <div class="menu-footer">
                             <span id="startPrompt"><kbd>Space</kbd> to play</span>
-                            <button id="resetStatsBtnOverlay" class="text-btn">Reset stats</button>
+                            <button id="sessionsBtn" class="text-btn">
+                                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16V9M10 16V3M17 16V6"/></svg>
+                                Sessions <strong id="sessionSource">All Time</strong> &rsaquo;
+                            </button>
                         </div>
                     </div>
+                    <section id="sessionsPanel" class="hidden" aria-labelledby="sessionsTitle">
+                        <h2 id="sessionsTitle">Sessions</h2>
+                        <p>Each game counts in All Time and every running session.</p>
+                        <div class="session-list">
+                            <div class="session-grid session-labels">
+                                <span>Counter</span><span>Games</span><span>Average</span><span>Best</span>
+                            </div>
+                            <div id="sessionRows" role="group" aria-label="Inspect a counter"></div>
+                            <template id="sessionRow">
+                                <button type="button" class="session-grid session-row">
+                                    <span class="session-info"><i></i><b></b><small></small></span>
+                                    <span class="games"></span><span class="average"></span><span class="best"></span>
+                                </button>
+                            </template>
+                        </div>
+                        <div class="session-detail" aria-live="polite">
+                            <span id="sessionSince"></span><strong id="sessionComparison"></strong>
+                        </div>
+                        <div class="session-tools">
+                            <button id="sessionToggle">Start</button>
+                            <button id="sessionRename">Rename</button>
+                            <button id="sessionReset">Reset</button>
+                        </div>
+                        <div class="session-actions">
+                            <button id="sessionBack" class="secondary">Back</button>
+                            <button id="sessionUse" class="secondary">Use</button>
+                        </div>
+                    </section>
                     <div id="leaderboardContainer" class="hidden">
-                        <h2>Top 10 <span>records</span></h2>
+                        <h2>Top 10 <span>records</span><small id="recordsSource"></small></h2>
                         <table id="leaderboardTable">
                             <thead>
                                 <tr><th>#</th><th>Score</th><th>Time</th><th>Date</th></tr>
@@ -292,7 +323,7 @@
         </div>
     </div>
 
-    <script src="script.js?v=2.22.1"></script>
+    <script src="script.js?v=2.23.0"></script>
 </body>
 
 </html>

@@ -1,4 +1,4 @@
-const VERSION = "v2.22.1 CHROMA TRACE";
+const VERSION = "v2.23.0 SESSIONS";
 const STATE_START = 'start';
 const STATE_PLAYING = 'playing';
 const STATE_DEAD = 'dead';
@@ -58,7 +58,10 @@ const elements = {
     resumeBtn: document.getElementById('resumeBtn'),
     updateBtn: document.getElementById('updateBtn'),
     resetBestBtn: document.getElementById('resetBestBtn'),
-    resetStatsBtnOverlay: document.getElementById('resetStatsBtnOverlay'),
+    sessionsBtn: document.getElementById('sessionsBtn'),
+    sessionsPanel: document.getElementById('sessionsPanel'),
+    sessionRows: document.getElementById('sessionRows'),
+    sessionSource: document.getElementById('sessionSource'),
     pauseBtnMobile: document.getElementById('pauseBtnMobile')
 };
 
@@ -76,10 +79,60 @@ let goldenFood = null;
 let direction = { x: 0, y: -1 };
 let inputQueue = [];
 let score = 0;
-let highScore = Number(localStorage.getItem('snakeHighScore')) || 0;
 const STORAGE_KEY_HISTORY = 'snakeScoreHistory';
-let scoreHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || '[]');
-let scoreTotal = scoreHistory.reduce((total, entry) => total + Number(entry.score), 0);
+const STORAGE_KEY_SESSIONS = 'snakeSessions';
+const sessionIds = ['A', 'B', 'C'];
+const allTime = makeStats(JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || '[]'));
+allTime.best = Math.max(allTime.best, Number(localStorage.getItem('snakeHighScore')) || 0);
+const sessions = new Map();
+let selectedId = 'all';
+let inspectedId = 'all';
+loadSessions();
+
+function makeStats(history) {
+    const stats = { history, best: 0, total: 0 };
+    for (const entry of history) {
+        const value = Number(entry.score);
+        stats.total += value;
+        stats.best = Math.max(stats.best, value);
+    }
+    return stats;
+}
+
+function loadSessions() {
+    let saved;
+    try {
+        saved = JSON.parse(localStorage.getItem(STORAGE_KEY_SESSIONS));
+    } catch {
+        // Invalid session settings must not prevent access to the original history.
+        saved = null;
+    }
+    for (const id of sessionIds) {
+        const config = saved?.slots?.[id];
+        const started = Number.isFinite(config?.since) && config.since > 0;
+        const since = started ? config.since : null;
+        const offset = started && Number.isInteger(config.offset) && config.offset >= 0
+            ? Math.min(config.offset, allTime.history.length) : allTime.history.length;
+        const name = typeof config?.name === 'string' ? Array.from(config.name.trim()).slice(0, 18).join('') : '';
+        // Membership is recorded once per round. Reset advances only this slot's offset.
+        const history = started ? allTime.history.slice(offset).filter(entry => entry.sessions?.includes(id)) : [];
+        sessions.set(id, { name, since, offset, running: started && config.running === true, ...makeStats(history) });
+    }
+    selectedId = sessions.get(saved?.selected)?.running ? saved.selected : 'all';
+}
+
+function persistSessions() {
+    const slots = {};
+    for (const [id, { name, since, offset, running }] of sessions) {
+        slots[id] = { name, since, offset, running };
+    }
+    localStorage.setItem(STORAGE_KEY_SESSIONS, JSON.stringify({ selected: selectedId, slots }));
+}
+
+function statsFor(id = selectedId) {
+    return sessions.get(id) || allTime;
+}
+
 let resumeTimer = null;
 const DEATH_MS = 1100;
 const route = [];
@@ -173,6 +226,7 @@ function init() {
         updateStatsUI(0);
         initAmbientParticles();
         initMobileControls();
+        initSessions();
         elements.version.forEach(v => v.textContent = VERSION);
         document.fonts.ready.then(fitMobileBar);
         showHome();
@@ -939,9 +993,9 @@ function formatDuration(ms) {
     return mins > 0 ? `${mins}m ${secs.toString().padStart(2, '0')}s` : `${secs}s`;
 }
 
-function updateTimerUI() {
-    const formatted = formatDuration(sessionElapsedMs);
-    const efficiency = foodsEaten ? (sessionElapsedMs / (foodsEaten * 1000)).toFixed(1) + 's' : '0s';
+function updateTimerUI(elapsed = sessionElapsedMs, crystals = foodsEaten) {
+    const formatted = formatDuration(elapsed);
+    const efficiency = crystals ? (elapsed / (crystals * 1000)).toFixed(1) + 's' : '0s';
     if (elements.duration.textContent !== formatted) elements.duration.textContent = formatted;
     if (elements.efficiency.textContent !== efficiency) elements.efficiency.textContent = efficiency;
 }
@@ -990,30 +1044,30 @@ function fitMobileBar() {
     }
 }
 
-function updateStatsUI(s) {
+function updateStatsUI(s, delta = gameState === STATE_START ? 0 : getProjectedAverageDelta(s), showRound = true) {
+    const crystals = showRound ? foodsEaten : 0;
     elements.score.textContent = elements.mScore.textContent = s;
-    elements.apples.textContent = elements.mApples.textContent = foodsEaten;
+    elements.apples.textContent = elements.mApples.textContent = crystals;
+    const highScore = statsFor().best;
     elements.best.textContent = elements.mBest.textContent = highScore;
 
     const ratio = highScore > 0 ? Math.min(100, Math.floor((s / highScore) * 100)) : 0;
     elements.progress.style.width = ratio + '%';
     elements.ratio.textContent = ratio + '% of Best';
 
-    const delta = gameState === STATE_START ? 0 : getProjectedAverageDelta(s);
     applyDeltaIndicator(elements.mCurrentDelta, delta);
     fitMobileBar();
-    updateTimerUI();
-    return delta;
+    updateTimerUI(showRound ? sessionElapsedMs : 0, crystals);
 }
 
 function showHome() {
-    elements.homeBest.textContent = highScore;
+    updateSourceLabel();
+    elements.homeBest.textContent = statsFor().best;
     elements.homeAverage.textContent = getAverageScorePrecise().toFixed(2);
     elements.intro.classList.remove('hidden');
     elements.statsSummary.classList.add('hidden');
     elements.playLabel.textContent = 'Play';
-    elements.resetStatsBtnOverlay.classList.remove('hidden');
-    showRecords(false);
+    if (elements.sessionsPanel.classList.contains('hidden')) showRecords(false);
 }
 
 function gameOver(impact = snake[0]) {
@@ -1031,26 +1085,13 @@ function gameOver(impact = snake[0]) {
     }));
     for (const s of snake) spawnParticles(s.x, s.y, snakeHue, 20);
 
-    const isRecord = score > highScore;
-    if (isRecord) {
-        highScore = score;
-        localStorage.setItem('snakeHighScore', highScore);
-    }
-    // The live projection must use the history before this round is appended.
-    const delta = updateStatsUI(score);
-    const profile = performanceProfile(scoreHistory, score);
+    const stats = statsFor();
+    const isRecord = score > stats.best;
+    const profile = performanceProfile(stats.history, score);
+    const delta = getProjectedAverageDelta(score);
     const entry = saveScore(score, formatDuration(sessionElapsedMs));
-
-    elements.intro.classList.add('hidden');
-    elements.resetStatsBtnOverlay.classList.add('hidden');
-    elements.statsSummary.classList.remove('hidden');
-    elements.statsSummary.classList.toggle('record', isRecord);
-    elements.resultTitle.textContent = isRecord ? 'New record' : 'Game over';
-    elements.lastSessionTime.textContent = entry.duration;
-    elements.avgScore.textContent = getAverageScorePrecise().toFixed(2);
-    applyDeltaIndicator(elements.avgDelta, delta);
-    showPerformance(profile, score);
-    elements.playLabel.textContent = 'Play again';
+    updateStatsUI(score, delta);
+    renderResult(entry, profile, delta, isRecord);
 
     const modes = ['fade', 'replay', 'wave'];
     recap = {
@@ -1059,6 +1100,19 @@ function gameOver(impact = snake[0]) {
         impact, percentile: profile?.percentile ?? 0, points: entry.score,
         cursor: 0, visits: null
     };
+}
+
+function renderResult(entry, profile, delta, isRecord) {
+    updateSourceLabel();
+    elements.intro.classList.add('hidden');
+    elements.statsSummary.classList.remove('hidden');
+    elements.statsSummary.classList.toggle('record', isRecord);
+    elements.resultTitle.textContent = isRecord ? 'New record' : 'Game over';
+    elements.lastSessionTime.textContent = entry.duration;
+    elements.avgScore.textContent = getAverageScorePrecise().toFixed(2);
+    applyDeltaIndicator(elements.avgDelta, delta);
+    showPerformance(profile, entry.score);
+    elements.playLabel.textContent = 'Play again';
 }
 
 function showResults() {
@@ -1239,7 +1293,7 @@ function showPerformance(profile, points) {
     byId('distribution').classList.toggle('hidden', !profile);
     byId('historyHint').classList.toggle('hidden', !!profile);
     const rank = profile?.rank ?? 1;
-    elements.rank.textContent = (profile?.tied ? 'Tied #' : '#') + rank + ' of ' + scoreHistory.length;
+    elements.rank.textContent = (profile?.tied ? 'Tied #' : '#') + rank + ' of ' + statsFor().history.length;
     if (!profile) return;
 
     const { bins, step, index, percentile, share, average, smooth } = profile;
@@ -1261,7 +1315,7 @@ function showPerformance(profile, points) {
     const range = step === 1 ? String(low) : low + '\u2013' + (low + step - 1);
     byId('rangeLabel').textContent = range + ' pts \u00b7 ' + formatShare(share) + ' of games';
     byId('distribution').setAttribute('aria-label',
-        `Score ${points}. ${bins[index]} of ${scoreHistory.length - 1} past games scored ${range} points.`);
+        `Score ${points}. ${bins[index]} of ${statsFor().history.length - 1} past games scored ${range} points.`);
 }
 
 function animateScore(points, percentile) {
@@ -1286,18 +1340,26 @@ function saveScore(s, durationStr) {
         date: new Date().toLocaleDateString(),
         timestamp: Date.now()
     };
-    scoreHistory.push(entry);
-    scoreTotal += s;
-    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(scoreHistory));
+    const active = sessionIds.filter(id => sessions.get(id).running);
+    if (active.length) entry.sessions = active.join('');
+    if (s > allTime.best) localStorage.setItem('snakeHighScore', s);
+    for (const id of ['all', ...active]) {
+        const stats = statsFor(id);
+        stats.history.push(entry);
+        stats.total += s;
+        stats.best = Math.max(stats.best, s);
+    }
+    localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(allTime.history));
     return entry;
 }
 
-function getAverageScorePrecise() {
-    return scoreHistory.length ? scoreTotal / scoreHistory.length : 0;
+function getAverageScorePrecise(stats = statsFor()) {
+    return stats.history.length ? stats.total / stats.history.length : 0;
 }
 
 function getProjectedAverageDelta(currentScore) {
-    return (scoreTotal + currentScore) / (scoreHistory.length + 1) - getAverageScorePrecise();
+    const stats = statsFor();
+    return (stats.total + currentScore) / (stats.history.length + 1) - getAverageScorePrecise(stats);
 }
 
 function applyDeltaIndicator(el, delta) {
@@ -1313,8 +1375,9 @@ function showRecords(visible) {
     elements.leaderboardContainer.classList.toggle('hidden', !visible);
     if (!visible) return;
 
-    const current = gameState === STATE_DEAD ? scoreHistory.at(-1) : null;
-    const topTen = [...scoreHistory].sort((a, b) => b.score - a.score || b.timestamp - a.timestamp).slice(0, 10);
+    const current = gameState === STATE_DEAD ? allTime.history.at(-1) : null;
+    document.getElementById('recordsSource').textContent = sourceName(selectedId);
+    const topTen = [...statsFor().history].sort((a, b) => b.score - a.score || b.timestamp - a.timestamp).slice(0, 10);
     elements.emptyRecords.classList.toggle('hidden', topTen.length > 0);
     elements.leaderboardBody.replaceChildren();
     topTen.forEach((entry, index) => {
@@ -1326,6 +1389,150 @@ function showRecords(visible) {
         row.insertCell().textContent = entry.score;
         row.insertCell().textContent = entry.duration || '\u2014';
         row.insertCell().textContent = entry.date;
+    });
+}
+
+function sourceName(id) {
+    if (id === 'all') return 'All Time';
+    const { name } = sessions.get(id);
+    return name ? id + ' / ' + name : 'Session ' + id;
+}
+
+function updateSourceLabel() {
+    elements.sessionSource.textContent = sourceName(selectedId);
+    elements.resetBestBtn.title = selectedId === 'all' ? 'Reset all statistics' : 'Reset ' + sourceName(selectedId);
+}
+
+function renderSessions() {
+    const slot = sessions.get(inspectedId);
+    const stats = slot || allTime;
+    for (const row of elements.sessionRows.children) {
+        const id = row.dataset.id;
+        const item = statsFor(id);
+        row.setAttribute('aria-pressed', id === inspectedId);
+        row.classList.toggle('selected-source', id === selectedId);
+        row.classList.toggle('running', !!item.running);
+        row.classList.toggle('paused', !!item.since && !item.running);
+        row.setAttribute('aria-current', String(id === selectedId));
+        row.querySelector('b').textContent = id === 'all' ? 'All Time' : item.name || 'Session ' + id;
+        row.querySelector('small').textContent = id === selectedId ? 'In use' : id === 'all' ? 'Always on' :
+            !item.since ? 'Not started' : item.running ? 'Running' : 'Paused';
+        row.querySelector('.games').textContent = item.history.length;
+        row.querySelector('.average').textContent = getAverageScorePrecise(item).toFixed(2);
+        row.querySelector('.best').textContent = item.best;
+    }
+    const since = slot ? slot.since : allTime.history[0]?.timestamp;
+    const firstDate = since ? new Date(since).toLocaleDateString() : !slot && allTime.history[0]?.date;
+    document.getElementById('sessionSince').textContent = firstDate ? 'Since ' + firstDate : 'No games yet';
+    const comparison = document.getElementById('sessionComparison');
+    const baseline = getAverageScorePrecise(allTime);
+    const compare = slot && stats.history.length && baseline > 0;
+    const diff = compare ? (getAverageScorePrecise(stats) / baseline - 1) * 100 : 0;
+    comparison.textContent = compare ? 'Avg ' + (diff > 0 ? '+' : '') + diff.toFixed(2) + '% vs All Time' :
+        slot ? 'Independent counter' : 'Includes every game';
+    comparison.classList.toggle('delta-down', diff < 0);
+    const toggle = document.getElementById('sessionToggle');
+    toggle.hidden = !slot;
+    toggle.textContent = !slot?.since ? 'Start' : slot.running ? 'Pause' : 'Resume';
+    document.getElementById('sessionRename').hidden = !slot;
+    const reset = document.getElementById('sessionReset');
+    reset.textContent = slot ? 'Reset ' + inspectedId : 'Reset all stats';
+    reset.disabled = !!slot && !slot.since;
+    const use = document.getElementById('sessionUse');
+    use.disabled = inspectedId === selectedId || !!slot && !slot.running;
+    use.textContent = inspectedId === selectedId ? 'In use' : 'Use ' + (slot ? inspectedId : 'All Time');
+}
+
+function openSessions() {
+    inspectedId = selectedId;
+    elements.menu.classList.add('hidden');
+    elements.sessionsPanel.classList.remove('hidden');
+    elements.resetBestBtn.disabled = true;
+    renderSessions();
+    elements.sessionRows.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+}
+
+function closeSessions() {
+    elements.sessionsPanel.classList.add('hidden');
+    elements.menu.classList.remove('hidden');
+    elements.resetBestBtn.disabled = false;
+    elements.startBtn.focus({ preventScroll: true });
+}
+
+function refreshSource() {
+    cancelAnimationFrame(scoreFrame);
+    const { history } = statsFor();
+    const last = allTime.history.at(-1);
+    if (gameState === STATE_DEAD && last && history.at(-1) === last) {
+        // Rebuild the comparison only if this round actually counted in the chosen session.
+        const previous = history.slice(0, -1);
+        const profile = performanceProfile(previous, last.score);
+        const delta = getAverageScorePrecise() - (profile?.average ?? 0);
+        updateStatsUI(score, delta);
+        const isRecord = last.score > 0 && (!profile || (profile.rank === 1 && !profile.tied));
+        renderResult(last, profile, delta, isRecord);
+        animateScore(last.score, profile?.percentile ?? 0);
+    } else {
+        showHome();
+        updateStatsUI(0, 0, false);
+    }
+}
+
+function resetSession(id) {
+    const slot = sessions.get(id);
+    if (!slot?.since || !confirm('Reset ' + sourceName(id) + '? All Time and other sessions will be kept.')) return;
+    Object.assign(slot, makeStats([]), { since: Date.now(), offset: allTime.history.length });
+    persistSessions();
+    if (selectedId === id) refreshSource();
+    renderSessions();
+}
+
+function initSessions() {
+    const template = document.getElementById('sessionRow');
+    for (const id of ['all', ...sessionIds]) {
+        const row = template.content.firstElementChild.cloneNode(true);
+        row.dataset.id = id;
+        row.querySelector('i').textContent = id === 'all' ? '∞' : id;
+        row.addEventListener('click', () => {
+            inspectedId = id;
+            renderSessions();
+        });
+        elements.sessionRows.append(row);
+    }
+    elements.sessionsBtn.addEventListener('click', openSessions);
+    document.getElementById('sessionBack').addEventListener('click', closeSessions);
+    document.getElementById('sessionToggle').addEventListener('click', () => {
+        const slot = sessions.get(inspectedId);
+        if (!slot.since) {
+            slot.since = Date.now();
+            slot.offset = allTime.history.length;
+        }
+        slot.running = !slot.running;
+        if (!slot.running && selectedId === inspectedId) {
+            selectedId = 'all';
+            refreshSource();
+        }
+        persistSessions();
+        renderSessions();
+    });
+    document.getElementById('sessionRename').addEventListener('click', () => {
+        const slot = sessions.get(inspectedId);
+        const name = prompt('Name for session ' + inspectedId + ' (18 characters)', slot.name);
+        if (name === null) return;
+        slot.name = Array.from(name.trim()).slice(0, 18).join('');
+        persistSessions();
+        updateSourceLabel();
+        renderSessions();
+    });
+    document.getElementById('sessionReset').addEventListener('click', () => {
+        if (inspectedId === 'all') resetAllStats();
+        else resetSession(inspectedId);
+    });
+    document.getElementById('sessionUse').addEventListener('click', () => {
+        selectedId = inspectedId;
+        persistSessions();
+        closeSessions();
+        refreshSource();
     });
 }
 
@@ -1471,6 +1678,10 @@ document.addEventListener('visibilitychange', () => {
 
 document.addEventListener('keydown', e => {
     if (e.target.matches('select') || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (!elements.sessionsPanel.classList.contains('hidden')) {
+        if (e.code === 'Escape') closeSessions();
+        return;
+    }
     if (recap && ['Escape', 'Space', 'Enter'].includes(e.code)) {
         e.preventDefault();
         if (!e.repeat) showResults();
@@ -1501,12 +1712,13 @@ document.addEventListener('keydown', e => {
 });
 
 function resetAllStats() {
-    if (gameState === STATE_PLAYING || !confirm('Delete your best score and entire game history? This cannot be undone.')) return;
+    if (gameState === STATE_PLAYING || !confirm('Delete ALL games, records and all three sessions? This cannot be undone.')) return;
     cancelAnimationFrame(scoreFrame);
     gameState = STATE_START;
-    highScore = 0;
-    scoreTotal = 0;
-    scoreHistory = [];
+    Object.assign(allTime, makeStats([]));
+    localStorage.removeItem(STORAGE_KEY_SESSIONS);
+    loadSessions();
+    if (!elements.sessionsPanel.classList.contains('hidden')) closeSessions();
     score = 0;
     foodsEaten = 0;
     sessionElapsedMs = 0;
@@ -1520,8 +1732,10 @@ elements.pauseBtnMobile.addEventListener('click', togglePause);
 elements.resumeBtn.addEventListener('click', togglePause);
 elements.recordsBtn.addEventListener('click', () => showRecords(true));
 elements.backBtn.addEventListener('click', () => showRecords(false));
-elements.resetBestBtn.addEventListener('click', resetAllStats);
-elements.resetStatsBtnOverlay.addEventListener('click', resetAllStats);
+elements.resetBestBtn.addEventListener('click', () => {
+    if (selectedId === 'all') resetAllStats();
+    else resetSession(selectedId);
+});
 elements.skipMap.addEventListener('click', showResults);
 elements.startBtn.addEventListener('click', startGame);
 init();

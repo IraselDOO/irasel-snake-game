@@ -724,14 +724,165 @@ h1, h1 span {
     letter-spacing: inherit;
 }
 
-#resetStatsBtnOverlay { color: #ce8ea0; }
-#resetStatsBtnOverlay:hover { color: var(--danger); }
+#sessionsBtn {
+    display: flex;
+    align-items: center;
+    gap: .6em;
+    max-width: 70%;
+    font-size: clamp(11px, 2.2cqh, 14px);
+    min-height: 7cqh;
+    padding: 0 4px;
+}
+
+#sessionsBtn svg {
+    width: 1em;
+    stroke: currentColor;
+    stroke-width: 3;
+    flex: none;
+}
+
+#sessionSource, #recordsSource, .session-info b {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+#sessionSource { color: #dafaf7; }
+
+#recordsSource {
+    display: block;
+    max-width: 82cqw;
+    font: 600 clamp(11px, 2cqh, 14px) 'Trebuchet MS', sans-serif;
+    margin-top: .6cqh;
+    color: var(--text-dim);
+    text-transform: none;
+}
+
+#sessionsPanel {
+    position: absolute;
+    inset: 8cqh 0 4cqh;
+    width: min(92%, 490px);
+    margin: auto;
+    display: grid;
+    grid-template-rows: auto auto 1fr auto auto auto;
+    gap: 1.6cqh;
+    color: var(--text-dim);
+    font: 600 clamp(11px, min(3.4cqw, 2.3cqh), 14px) 'Trebuchet MS', sans-serif;
+    animation: arrive .24s ease-out;
+}
+
+#sessionsTitle {
+    color: var(--accent-color);
+    letter-spacing: .08em;
+    font: 700 min(7cqw, 5cqh, 30px) Orbitron, sans-serif;
+}
+
+#sessionsPanel p {
+    margin: 0 auto;
+    max-width: 38ch;
+    line-height: 1.3;
+}
+
+.session-list, #sessionRows {
+    display: grid;
+    gap: .8cqh;
+}
+
+.session-list { grid-template-rows: auto 1fr; }
+#sessionRows { grid-template-rows: repeat(4, 1fr); }
+
+.session-grid {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 17% 24% 16%;
+    align-items: center;
+    padding: 0 2%;
+}
+
+.session-labels {
+    font-size: .87em;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+}
+
+.session-labels span:first-child { text-align: left; }
+
+.session-row {
+    width: 100%;
+    border: 1px solid #244255;
+    background: linear-gradient(100deg, #112c3a, #081925);
+    border-radius: 9px;
+    color: #e8f9fd;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+}
+
+.session-row[aria-pressed="true"] {
+    background: linear-gradient(105deg, #0a423f, #092431);
+    border-color: var(--accent-color);
+    box-shadow: inset 3px 0 var(--accent-color);
+}
+
+.session-row .average { color: var(--accent-color); font-size: 1.12em; }
+
+.session-info {
+    display: grid;
+    grid-template-columns: 2em minmax(0, 1fr);
+    column-gap: .55em;
+    row-gap: .25em;
+    text-align: left;
+    align-items: center;
+}
+
+.session-info i {
+    grid-row: span 2;
+    border: 1px solid #568093;
+    border-radius: 6px;
+    text-align: center;
+    font: 700 1em/2 Orbitron, sans-serif;
+}
+
+.selected-source .session-info i {
+    background: var(--accent-color);
+    border-color: transparent;
+    color: #032529;
+}
+
+.session-info small { color: #9dbbcb; font-size: .9em; }
+.session-row.running small { color: #5debc9; }
+.session-row.paused small { color: #ffc970; }
+
+.session-detail, .session-tools, .session-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1.8cqw;
+}
+
+.session-detail { min-height: 4cqh; }
+#sessionComparison:not(.delta-down) { color: var(--accent-color); }
+.session-actions button, .session-tools button {
+    flex: 1;
+    height: clamp(36px, 8cqh, 52px);
+    font-size: 1em;
+    border-radius: 8px;
+    border: 1px solid var(--glass-border);
+    background: #112b3b;
+    color: #efffff;
+}
+
+#sessionToggle { color: var(--accent-color); }
+#sessionReset { color: #ff94ad; background: #261d2b; border-color: #713048; }
+#sessionUse { flex: 1.45; background: var(--accent-color); color: #032529; }
+#sessionsPanel button:disabled { cursor: default; opacity: .55; }
+#sessionUse:disabled { background: #12433f; color: #baffef; }
+#sessionsPanel button:enabled:active { filter: brightness(1.25); }
 
 #leaderboardContainer {
     top: 10cqh;
     bottom: 6cqh;
     justify-content: flex-start;
-    gap: 4cqh;
+    gap: 2.5cqh;
     animation: arrive .25s ease-out;
 }
 
@@ -831,6 +982,7 @@ h1, h1 span {
 @media (max-width: 950px) {
     body { height: 100svh; align-items: flex-start; }
     #startPrompt { display: none; }
+    #sessionsBtn { max-width: 100%; }
     #statsSummary:not(.hidden) ~ .actions { top: 71cqh; }
     .menu-footer { justify-content: center; }
     .game-wrapper {
@@ -1028,7 +1180,8 @@ h1, h1 span {
 
     /* DPAD Full Width */
     .dpad {
-        display: flex;
+        display: grid;
+        grid-template-columns: 1fr 2fr 1fr;
         align-items: center;
         width: var(--game-width);
         height: 100%;
@@ -1038,12 +1191,10 @@ h1, h1 span {
     }
 
     .dpad>.ctrl-btn {
-        flex: 1;
         height: 16svh;
     }
 
     .dpad>.dpad-vertical {
-        flex: 1.5;
         display: flex;
         flex-direction: column;
         gap: 1svh;

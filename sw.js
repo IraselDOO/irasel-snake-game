@@ -1,10 +1,10 @@
 const CACHE_PREFIX = 'neon-snake-';
-const CACHE_NAME = CACHE_PREFIX + 'v2.22.1';
+const CACHE_NAME = CACHE_PREFIX + 'v2.23.0';
 const ASSETS = [
     './',
     'index.html',
-    'style.css?v=2.22.1',
-    'script.js?v=2.22.1',
+    'style.css?v=2.23.0',
+    'script.js?v=2.23.0',
     'icon-192.png',
     'icon-512.png',
     'manifest.json'
